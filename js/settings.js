@@ -1,0 +1,46 @@
+// Nastavení aplikace (localStorage, s ochranou proti nedostupnosti).
+const KEY = 'zpevnik.settings.v1';
+
+export const DEFAULT_FONT = 18;
+
+export const DEFAULTS = {
+  theme: 'auto', // auto | light | dark
+  notation: 'cz', // zobrazení akordů: cz (H, B) | int (B, Bb)
+  defaultSrcNotation: 'cz', // jak číst nejednoznačné „B" při importu
+  fontSize: DEFAULT_FONT,
+  fullTextSearch: false,
+  keepAwake: true,
+  scrollSpeed: 30, // px za sekundu
+  simplifyCapo: true,
+  simplifyTranspose: false,
+  simplifyLevel: 1, // 1 = ponechat 7 a m7, 2 = jen základní akordy
+  ocrMode: 'offline', // offline | ai
+  apiKey: '',
+  aiModel: 'claude-sonnet-5-5',
+  aiWifiOnly: true,
+  sort: 'title', // title | newest | opened
+};
+
+let cache = null;
+
+export function loadSettings() {
+  if (cache) return cache;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* nic */ }
+  cache = { ...DEFAULTS, ...saved };
+  return cache;
+}
+
+export function saveSettings(patch) {
+  cache = { ...loadSettings(), ...patch };
+  try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch { /* nic */ }
+  return cache;
+}
+
+export function applyTheme(settings = loadSettings()) {
+  const root = document.documentElement;
+  if (settings.theme === 'auto') root.removeAttribute('data-theme');
+  else root.setAttribute('data-theme', settings.theme);
+  const dark = settings.theme === 'dark' || (settings.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#14181a' : '#0f766e');
+}

@@ -1,0 +1,136 @@
+// Nastavení.
+import { S, back, loadData } from './state.js';
+import { db } from './db.js';
+import { saveSettings, applyTheme, DEFAULT_FONT } from './settings.js';
+import { $, toast, confirmDialog, icon } from './ui.js';
+import { esc } from './render.js';
+import { warmUpOcr } from './importers.js';
+
+export const APP_VERSION = '1.0.0';
+
+const plural = (n, one, few, many) => `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
+
+const sw = (key, label, hint = '') => `<label class="setrow"><span class="st"><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</span><input type="checkbox" class="switch" data-set="${key}" ${S.settings[key] ? 'checked' : ''}></label>`;
+const sel = (key, label, opts, hint = '') => `<label class="setrow"><span class="st"><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</span><select data-set="${key}">${opts.map(([v, t]) => `<option value="${v}" ${String(S.settings[key]) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+
+export function viewSettings() {
+  const st = S.settings;
+  const pct = Math.round((st.fontSize / DEFAULT_FONT) * 100);
+  $('#app').innerHTML = `<div class="view settings">
+    <header class="bar"><button class="icon-btn" id="b-back" aria-label="Zpět">${icon('back')}</button><h1>Nastavení</h1><span></span></header>
+    <div class="form scroll">
+      <section><h2>Vzhled</h2>
+        ${sel('theme', 'Motiv', [['auto', 'Podle telefonu'], ['light', 'Světlý'], ['dark', 'Tmavý']])}
+        <div class="setrow col"><span class="st"><b>Velikost písma písničky</b><small>Jde měnit i roztažením dvou prstů přímo v písničce. Výchozí je ${DEFAULT_FONT} px.</small></span>
+          <div class="fsrow"><input type="range" id="fs" min="12" max="44" step="1" value="${st.fontSize}"><output id="fs-out">${st.fontSize} px (${pct} %)</output><button class="btn sm" id="fs-reset">Výchozí</button></div></div>
+        ${sel('notation', 'Zobrazení akordů', [['cz', 'České (H, B)'], ['int', 'Mezinárodní (B, Bb)']], 'Jak se akordy ukazují v písničkách.')}
+        ${sel('defaultSrcNotation', 'Nejasné „B“ v importu', [['cz', 'Je to B (Bb)'], ['int', 'Je to H (B dur)']], 'Když v textu není ani H, ani Bb, nejde poznat, co „B“ znamená.')}
+      </section>
+      <section><h2>Zjednodušení hmatů</h2>
+        <p class="hint">Tlačítko „Snadné“ v písničce najde nejlehčí hmaty. Tady určíš, čím k tomu smí sáhnout.</p>
+        ${sw('simplifyCapo', 'Smí použít kapodastr')}
+        ${sw('simplifyTranspose', 'Smí změnit tóninu', 'Posune celou písničku výš nebo níž.')}
+        ${sel('simplifyLevel', 'Zjednodušení akordů', [[1, 'Střední (ponechá 7 a m7)'], [2, 'Maximální (jen dur a moll)']])}
+        <p class="hint">Když nepovolíš nic z toho, zjednodušují se jen samotné akordy (např. Cmaj7 → C).</p>
+      </section>
+      <section><h2>Hledání a obrazovka</h2>
+        ${sw('fullTextSearch', 'Hledat i v textu písní', 'Hledá slova a věty, ne jen názvy.')}
+        ${sw('keepAwake', 'Nevypínat displej v písničce')}
+      </section>
+      <section><h2>Rozpoznávání textu z fotek</h2>
+        ${sel('ocrMode', 'Čtení fotek a skenů', [['offline', 'Offline v telefonu (výchozí)'], ['ai', 'Pomocí AI (přesnější)']], 'AI zvládne i ručně psané poznámky. Potřebuje internet a vlastní API klíč.')}
+        <label class="setrow col"><span class="st"><b>API klíč</b><small>Ukládá se jen v tomhle telefonu a posílá se jen na api.anthropic.com.</small></span><input class="field" type="password" data-set="apiKey" value="${esc(st.apiKey)}" placeholder="sk-ant-…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label class="setrow col"><span class="st"><b>Model AI</b></span><input class="field" type="text" data-set="aiModel" value="${esc(st.aiModel)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        ${sw('aiWifiOnly', 'AI jen přes Wi-Fi', 'Fotky se neodešlou přes mobilní data.')}
+        <div class="setrow col"><span class="st"><b>Offline čtení fotek</b><small id="ocr-state">Při prvním použití se potřebné soubory načtou a uloží do telefonu. Můžeš je stáhnout hned, dokud jsi na Wi-Fi.</small></span><button class="btn" id="b-warm">Připravit offline rozpoznávání</button></div>
+      </section>
+      <section><h2>Data</h2>
+        <p class="hint" id="data-info"></p>
+        <div class="btnrow"><button class="btn" id="b-export">Uložit zálohu do souboru</button><button class="btn" id="b-import">Obnovit ze zálohy</button></div>
+        <p class="hint">Písničky jsou jen v tomhle telefonu (v prohlížeči Chrome pro tuhle aplikaci). Pokud smažeš data Chromu nebo aplikaci odinstaluješ, zmizí. Proto občas ulož zálohu.</p>
+        <button class="btn danger" id="b-wipe">Smazat všechny písničky</button>
+      </section>
+      <section><h2>O aplikaci</h2><p class="hint">Zpěvník ${APP_VERSION}. Všechno běží v telefonu, nic se nikam neposílá, pokud sám nezapneš AI.</p></section>
+    </div>
+  </div>`;
+
+  $('#b-back').onclick = () => back({ v: 'library', folder: null });
+
+  const apply = (key, value) => {
+    saveSettings({ [key]: value });
+    S.settings[key] = value;
+    if (key === 'theme') applyTheme();
+  };
+  document.querySelectorAll('[data-set]').forEach((el) => {
+    el.addEventListener('change', () => {
+      const key = el.dataset.set;
+      let v = el.type === 'checkbox' ? el.checked : el.value;
+      if (['simplifyLevel'].includes(key)) v = Number(v);
+      if (typeof v === 'string' && (key === 'apiKey' || key === 'aiModel')) v = v.trim();
+      apply(key, v);
+      if (key === 'notation') for (const s of S.songs) s._info = undefined;
+    });
+  });
+  const fs = $('#fs');
+  const out = $('#fs-out');
+  const showFs = () => { out.textContent = `${S.settings.fontSize} px (${Math.round((S.settings.fontSize / DEFAULT_FONT) * 100)} %)`; };
+  fs.addEventListener('input', () => { apply('fontSize', Number(fs.value)); showFs(); });
+  $('#fs-reset').onclick = () => { apply('fontSize', DEFAULT_FONT); fs.value = DEFAULT_FONT; showFs(); toast('Velikost písma vrácena na výchozí'); };
+
+  $('#b-warm').onclick = async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    const state = $('#ocr-state');
+    state.textContent = 'Stahuji…';
+    try {
+      await warmUpOcr((m) => { if (m.status) state.textContent = m.status + (m.progress ? ` ${Math.round(m.progress * 100)} %` : ''); });
+      state.textContent = 'Hotovo. Rozpoznávání textu teď funguje i bez internetu.';
+    } catch (err) {
+      state.textContent = 'Nepovedlo se: ' + (err.message || err);
+    }
+    b.disabled = false;
+  };
+
+  const info = async () => {
+    const n = S.songs.length;
+    let persisted = '';
+    try { if (navigator.storage?.persisted) persisted = (await navigator.storage.persisted()) ? ' Úložiště je chráněné před automatickým mazáním.' : ' Úložiště zatím není označené jako trvalé.'; } catch { /* nic */ }
+    $('#data-info').textContent = `V aplikaci: ${plural(n, 'písnička', 'písničky', 'písniček')}, ${plural(S.folders.length, 'složka', 'složky', 'složek')}.${persisted}${S.persistent ? '' : ' Pozor: úložiště teď není dostupné, písničky se neuloží!'}`;
+  };
+  info();
+
+  $('#b-export').onclick = async () => {
+    const data = await db.exportAll();
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `zpevnik-zaloha-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('Záloha uložena');
+  };
+  $('#b-import').onclick = () => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.json,application/json';
+    inp.onchange = async () => {
+      try {
+        const data = JSON.parse(await inp.files[0].text());
+        const r = await db.importAll(data);
+        await loadData();
+        toast(`Obnoveno: ${plural(r.songs, 'písnička', 'písničky', 'písniček')}, ${plural(r.folders, 'složka', 'složky', 'složek')}`);
+        info();
+      } catch (err) { toast(err.message || 'Zálohu se nepovedlo přečíst', 5000); }
+    };
+    inp.click();
+  };
+  $('#b-wipe').onclick = async () => {
+    if (!(await confirmDialog('Opravdu smazat všechny písničky a složky? Nejde to vrátit. Zvaž nejdřív uložení zálohy.', { ok: 'Smazat vše', danger: true }))) return;
+    await db.wipe();
+    await loadData();
+    toast('Všechno smazáno');
+    info();
+  };
+}

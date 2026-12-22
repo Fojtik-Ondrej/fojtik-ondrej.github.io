@@ -1,0 +1,73 @@
+# Zpěvník
+
+Aplikace pro hraní písniček s akordy na kytaru. Běží v telefonu jako normální aplikace (PWA), všechno ukládá jen do telefonu a funguje i bez internetu.
+
+## Co umí
+
+- **Import**: foto z fotoaparátu, obrázek, PDF (i naskenované), Word (.docx), textový soubor, ChordPro. Akordy se postaví nad správná slova, ručně lze opravit.
+- **Tónina**: v horní liště −/+ od původní tóniny, klepnutím na název tóniny vybereš tóninu přímo. Všechny akordy v písničce se přepočítají.
+- **Kapodastr**: −/+ na pražec. Akordy se upraví na hmaty, které se s kapodastrem hrají.
+- **Hmat akordu**: dvojité klepnutí na akord ukáže diagram. Šipkami nebo přejetím prstu přepínáš mezi více polohami.
+- **Snadné hmaty**: tlačítko najde nejlehčí způsob, jak písničku zahrát. V Nastavení určíš, jestli smí použít kapodastr, změnu tóniny, nebo nic z toho (pak jen zjednoduší akordy).
+- **Složky a podsložky**, filtrování podle tóniny, řazení, hledání v názvech a volitelně i v textu písní.
+- **Automatický posun**, nastavitelná rychlost, nevypínání displeje.
+- **Velikost písma**: roztažením dvou prstů. Vpravo dole je vidět procento oproti původní velikosti, klepnutím se vrátí na 100 %.
+- **Tmavý režim**, české (H, B) i mezinárodní (B, Bb) označení akordů.
+- **Čtení textu**: offline v telefonu (výchozí), nebo volitelně přes AI (vlastní API klíč, jen přes Wi-Fi, jde zapnout v Nastavení).
+
+## Jak to dostat do telefonu
+
+Aplikace je sada souborů, která musí ležet na internetu (jen jako „stránka“, aby ji Chrome v telefonu mohl nainstalovat). Nejjednodušší je GitHub Pages, je zdarma. GitHub ale není nutný, viz „Bez GitHubu“ níže.
+
+### Přes GitHub Pages (asi 5 minut)
+
+1. Na [github.com](https://github.com) klikni vpravo nahoře na **+ → New repository**. Název dej třeba `zpevnik`, nastav **Public** a klikni **Create repository**.
+   (Veřejný repozitář je v pořádku. Obsahuje jen aplikaci, tvoje písničky zůstávají v telefonu.)
+2. Na stránce repozitáře klikni na **uploading an existing file**.
+3. Rozbal ZIP a **přetáhni do okna prohlížeče všechno, co je uvnitř složky `zpevnik`** (soubor `index.html` a složky `js`, `css`, `icons`, `vendor`, ...). `index.html` musí být přímo v kořeni repozitáře, ne v podsložce.
+4. Počkej, až se všechno nahraje, a dole klikni **Commit changes**.
+5. Otevři **Settings → Pages**. U **Branch** vyber `main` a složku `/ (root)`, klikni **Save**.
+6. Za minutu až dvě se nahoře objeví adresa `https://TVOJE-JMENO.github.io/zpevnik/`. Otevři ji.
+
+### Bez GitHubu (ještě rychlejší)
+
+Otevři [app.netlify.com/drop](https://app.netlify.com/drop), přetáhni tam rozbalenou složku `zpevnik` a dostaneš adresu aplikace. Funguje to bez nahrávání na GitHub.
+
+### Instalace do telefonu
+
+1. V telefonu otevři adresu aplikace v **Chromu**.
+2. Klepni na **⋮ → Nainstalovat aplikaci** (nebo **Přidat na plochu**).
+3. Na ploše bude ikona Zpěvníku. Otevře se na celou obrazovku jako normální aplikace.
+4. Poprvé otevři aplikaci s internetem. Pak funguje i bez něj.
+5. Dokud jsi na Wi-Fi, otevři **Nastavení → Připravit offline rozpoznávání**. Tím se do telefonu stáhne čtení textu z fotek.
+
+> **Adresu aplikace pak neměň.** Písničky jsou v telefonu uložené k této adrese. Kdybys ji změnil (jiný název repozitáře apod.), začne aplikace s prázdnou knihovnou. Pro takový případ je v Nastavení záloha do souboru a obnovení ze zálohy.
+
+### Aktualizace
+
+Nové soubory prostě nahraj do repozitáře přes **Add file → Upload files** (stejné názvy se přepíšou). Aplikace si novou verzi načte při dalším spuštění s internetem. Písničky zůstanou.
+
+### Opravdový soubor APK (nepovinné)
+
+Adresu aplikace zadej na [pwabuilder.com](https://www.pwabuilder.com), vytvoří z ní balíček pro Android. PWA nainstalovaná přes Chrome se ale chová stejně a nemusíš nic povolovat.
+
+## Rady k fotkám a importu
+
+- Foť rovně, při dobrém světle, tak aby text vyplnil celý záběr. Čím víc textu na fotce, tím lépe.
+- **Tištěný text** se čte dobře. **Ručně psané poznámky** offline téměř nepřečte, na ty zapni AI v Nastavení → Rozpoznávání textu (potřebuje API klíč) nebo je v editoru opiš.
+- Po každém importu se otevře editor. Zkontroluj hlavně akordy a jejich zarovnání nad slabikami. Karta **Náhled** ukáže výsledek, jak ho uvidíš při hraní.
+- **Word**: pokud je v dokumentu akord nad slovy zarovnaný mezerami v písmu s pevnou šířkou (Courier), přenese se přesně. V jiných písmech se akordy mohou posunout a je potřeba je opravit v editoru.
+- Zápis v textu lze psát i takto: `Pod [Am]mostem [G]stál`.
+
+## Řešení problémů
+
+- **Nenabízí se instalace**: použij Chrome, ne jiný prohlížeč, a stránka musí běžet přes `https://`.
+- **Čtení fotek nefunguje bez internetu**: otevři Nastavení → Připravit offline rozpoznávání (jednou, na Wi-Fi).
+- **Něco se zasekne po aktualizaci**: zavři aplikaci úplně a otevři ji znovu.
+- **Písničky zmizely**: pokud jsi mazal data prohlížeče nebo změnil adresu aplikace, obnov je z uložené zálohy.
+
+## Jak to funguje uvnitř
+
+Žádný build, žádné závislosti pro běh. Čistý HTML/CSS/JS, uložení v IndexedDB, offline pomocí service workeru. Jen knihovny ve složce `vendor/` (viz `THIRD_PARTY.md`).
+
+Testy pro vývoj: `node --test tests/*.test.mjs` (ve vývojové kopii, nejsou součástí tohoto balíčku).
