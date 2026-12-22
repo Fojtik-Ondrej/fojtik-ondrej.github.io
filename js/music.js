@@ -196,6 +196,12 @@ function chordKind(ch) {
  * Vrací { root, minor } nebo null.
  */
 export function detectKey(chords) {
+  const k = detectKeyScored(chords);
+  return k ? { root: k.root, minor: k.minor } : null;
+}
+
+/** Totéž co detectKey, ale vrací i skóre ({ root, minor, score }), aby šlo porovnat dvě čtení téhož zápisu. */
+export function detectKeyScored(chords) {
   const list = chords.filter(Boolean);
   if (!list.length) return null;
   const first = list[0];
@@ -216,7 +222,7 @@ export function detectKey(chords) {
       if (!best || score > best.score) best = { root, minor, score };
     }
   }
-  return { root: best.root, minor: best.minor };
+  return { root: best.root, minor: best.minor, score: best.score };
 }
 
 export function keyToString(key, notation = 'cz') {

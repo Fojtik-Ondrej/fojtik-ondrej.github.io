@@ -4,9 +4,9 @@ import { db } from './db.js';
 import { saveSettings, applyTheme, DEFAULT_FONT } from './settings.js';
 import { $, toast, confirmDialog, icon } from './ui.js';
 import { esc } from './render.js';
-import { warmUpOcr } from './importers.js';
+import { warmUpOcr, listOpenAiModels } from './importers.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 
 const plural = (n, one, few, many) => `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
 
@@ -15,6 +15,7 @@ const sel = (key, label, opts, hint = '') => `<label class="setrow"><span class=
 
 export function viewSettings() {
   const st = S.settings;
+  const prov = st.aiProvider === 'anthropic' ? 'anthropic' : 'openai';
   const pct = Math.round((st.fontSize / DEFAULT_FONT) * 100);
   $('#app').innerHTML = `<div class="view settings">
     <header class="bar"><button class="icon-btn" id="b-back" aria-label="Zpět">${icon('back')}</button><h1>Nastavení</h1><span></span></header>
@@ -38,9 +39,14 @@ export function viewSettings() {
         ${sw('keepAwake', 'Nevypínat displej v písničce')}
       </section>
       <section><h2>Rozpoznávání textu z fotek</h2>
-        ${sel('ocrMode', 'Čtení fotek a skenů', [['offline', 'Offline v telefonu (výchozí)'], ['ai', 'Pomocí AI (přesnější)']], 'AI zvládne i ručně psané poznámky. Potřebuje internet a vlastní API klíč.')}
-        <label class="setrow col"><span class="st"><b>API klíč</b><small>Ukládá se jen v tomhle telefonu a posílá se jen na api.anthropic.com.</small></span><input class="field" type="password" data-set="apiKey" value="${esc(st.apiKey)}" placeholder="sk-ant-…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <label class="setrow col"><span class="st"><b>Model AI</b></span><input class="field" type="text" data-set="aiModel" value="${esc(st.aiModel)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        ${sel('ocrMode', 'Čtení fotek a skenů', [['offline', 'Offline v telefonu (výchozí)'], ['ai', 'Pomocí AI (přesnější)']], 'AI poznáte název a autora, vynechá noty a ruční poznámky a zvládne i složitější stránky. Potřebuje internet a vlastní API klíč.')}
+        ${sel('aiProvider', 'Která AI', [['openai', 'ChatGPT (OpenAI)'], ['anthropic', 'Claude (Anthropic)']], 'Fotka se pošle jen té, kterou tu vybereš, a jen když ji nahraješ do AI.')}
+        ${prov === 'openai'
+    ? `<label class="setrow col"><span class="st"><b>API klíč ChatGPT</b><small>Klíč vytvoříš na platform.openai.com v sekci API keys. Předplatné ChatGPT Plus se na API nevztahuje, API se platí zvlášť předplaceným kreditem. Klíč zůstává jen v tomhle telefonu a posílá se jen na api.openai.com.</small></span><input class="field" type="password" data-set="openaiKey" value="${esc(st.openaiKey)}" placeholder="sk-…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <div class="setrow col"><span class="st"><b>Model ChatGPT</b><small>Pokud AI hlásí, že model neexistuje, načti seznam a vyber jiný. Tlačítko zároveň ověří, že klíč funguje.</small></span><input class="field" type="text" data-set="openaiModel" id="model-in" value="${esc(st.openaiModel)}" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <div class="btnrow"><button class="btn sm" id="b-models">Načíst seznam modelů</button></div><select class="field" id="model-pick" hidden aria-label="Dostupné modely"></select><small id="model-state" class="muted"></small></div>`
+    : `<label class="setrow col"><span class="st"><b>API klíč Claude</b><small>Klíč vytvoříš na console.anthropic.com. Zůstává jen v tomhle telefonu a posílá se jen na api.anthropic.com.</small></span><input class="field" type="password" data-set="anthropicKey" value="${esc(st.anthropicKey)}" placeholder="sk-ant-…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label class="setrow col"><span class="st"><b>Model Claude</b></span><input class="field" type="text" data-set="anthropicModel" value="${esc(st.anthropicModel)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`}
         ${sw('aiWifiOnly', 'AI jen přes Wi-Fi', 'Fotky se neodešlou přes mobilní data.')}
         <div class="setrow col"><span class="st"><b>Offline čtení fotek</b><small id="ocr-state">Při prvním použití se potřebné soubory načtou a uloží do telefonu. Můžeš je stáhnout hned, dokud jsi na Wi-Fi.</small></span><button class="btn" id="b-warm">Připravit offline rozpoznávání</button></div>
       </section>
@@ -66,8 +72,9 @@ export function viewSettings() {
       const key = el.dataset.set;
       let v = el.type === 'checkbox' ? el.checked : el.value;
       if (['simplifyLevel'].includes(key)) v = Number(v);
-      if (typeof v === 'string' && (key === 'apiKey' || key === 'aiModel')) v = v.trim();
+      if (typeof v === 'string' && ['openaiKey', 'openaiModel', 'anthropicKey', 'anthropicModel'].includes(key)) v = v.trim();
       apply(key, v);
+      if (key === 'aiProvider') { const y = $('.form').scrollTop; viewSettings(); $('.form').scrollTop = y; }
       if (key === 'notation') for (const s of S.songs) s._info = undefined;
     });
   });
@@ -76,6 +83,24 @@ export function viewSettings() {
   const showFs = () => { out.textContent = `${S.settings.fontSize} px (${Math.round((S.settings.fontSize / DEFAULT_FONT) * 100)} %)`; };
   fs.addEventListener('input', () => { apply('fontSize', Number(fs.value)); showFs(); });
   $('#fs-reset').onclick = () => { apply('fontSize', DEFAULT_FONT); fs.value = DEFAULT_FONT; showFs(); toast('Velikost písma vrácena na výchozí'); };
+
+  $('#b-models')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    const state = $('#model-state');
+    b.disabled = true;
+    state.textContent = 'Načítám…';
+    try {
+      const list = await listOpenAiModels(S.settings.openaiKey);
+      const pick = $('#model-pick');
+      pick.innerHTML = list.map((m) => `<option ${m === S.settings.openaiModel ? 'selected' : ''}>${esc(m)}</option>`).join('');
+      pick.hidden = !list.length;
+      pick.onchange = () => { $('#model-in').value = pick.value; apply('openaiModel', pick.value); };
+      state.textContent = list.length ? `Klíč funguje. Dostupných modelů: ${list.length}. Vyber ten, který chceš použít.` : 'Klíč funguje, ale žádný vhodný model jsem nenašel.';
+    } catch (err) {
+      state.textContent = err.message || 'Nepovedlo se.';
+    }
+    b.disabled = false;
+  });
 
   $('#b-warm').onclick = async (e) => {
     const b = e.currentTarget;

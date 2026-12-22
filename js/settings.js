@@ -15,8 +15,11 @@ export const DEFAULTS = {
   simplifyTranspose: false,
   simplifyLevel: 1, // 1 = ponechat 7 a m7, 2 = jen základní akordy
   ocrMode: 'offline', // offline | ai
-  apiKey: '',
-  aiModel: 'claude-sonnet-5-5',
+  aiProvider: 'openai', // openai (ChatGPT) | anthropic (Claude)
+  openaiKey: '',
+  openaiModel: 'gpt-6.2-sol',
+  anthropicKey: '',
+  anthropicModel: 'claude-sonnet-5-5',
   aiWifiOnly: true,
   sort: 'title', // title | newest | opened
 };
@@ -27,6 +30,12 @@ export function loadSettings() {
   if (cache) return cache;
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* nic */ }
+  // migrace z verze 1.0 (jeden klíč pro Claude)
+  if (saved.apiKey && !saved.anthropicKey) saved.anthropicKey = saved.apiKey;
+  if (saved.aiModel && !saved.anthropicModel) saved.anthropicModel = saved.aiModel;
+  if (saved.apiKey && !saved.aiProvider) saved.aiProvider = 'anthropic'; // kdo už měl klíč ke Claude, nepřijde o něj
+  delete saved.apiKey;
+  delete saved.aiModel;
   cache = { ...DEFAULTS, ...saved };
   return cache;
 }
@@ -35,6 +44,13 @@ export function saveSettings(patch) {
   cache = { ...loadSettings(), ...patch };
   try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch { /* nic */ }
   return cache;
+}
+
+/** Klíč a model aktuálně zvoleného poskytovatele AI. */
+export function aiConfig(s = loadSettings()) {
+  return s.aiProvider === 'anthropic'
+    ? { provider: 'anthropic', key: s.anthropicKey, model: s.anthropicModel }
+    : { provider: 'openai', key: s.openaiKey, model: s.openaiModel };
 }
 
 export function applyTheme(settings = loadSettings()) {

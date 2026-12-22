@@ -1,5 +1,5 @@
 // Parser písničky: text s akordy nad řádky (i inline [Am]) -> model řádků; zobrazení akordů podle transpozice/kapa.
-import { parseChord, parseKey, detectKey, transposeChord, formatChord, preferFlats, simplifyChord } from './music.js';
+import { parseChord, parseKey, detectKey, detectKeyScored, transposeChord, formatChord, preferFlats, simplifyChord } from './music.js';
 
 const FILLER = /^(?:[|:/\\\-–—.%*]+|x\d+|\d+x|N\.?C\.?|\|\|:?|:?\|\|)$/i;
 const SECTION_WORDS = /^\s*(sloka|refr[eé]n|předehra|mezihra|dohra|intro|outro|verse|chorus|bridge|solo|předzpěv|přechod|coda|zpěv)\b\s*\d*\s*[:.]?\s*$/i;
@@ -107,6 +107,25 @@ export function detectNotation(lines) {
   if (hasH) return 'cz';
   if (hasFlatB) return 'int';
   return hasB ? null : null;
+}
+
+/**
+ * Zjistí zápis zdroje i tehdy, když je v písničce jen holé „B“ (bez H a bez Bb).
+ * Zkusí obě čtení (B = Bb, nebo B = H) a vybere to, při kterém akordy lépe drží v jedné tónině.
+ * Když rozdíl není jasný, vrátí fallback.
+ */
+export function guessNotation(text, fallback = 'cz') {
+  const sure = detectNotation(parseSong(text, 'cz'));
+  if (sure) return sure;
+  const cz = parseSong(text, 'cz');
+  const hasBareB = cz.some((l) => (l.t === 'lyric' || l.t === 'chords') && l.chords.some((c) => c.chord && /^B(?!b)/.test(c.core || c.tok)));
+  if (!hasBareB) return fallback;
+  const a = detectKeyScored(orderedChords(cz));
+  const b = detectKeyScored(orderedChords(parseSong(text, 'int')));
+  if (!a || !b) return fallback;
+  if (b.score - a.score >= 1) return 'int'; // B = B dur (české H)
+  if (a.score - b.score >= 1) return 'cz'; // B = Bb
+  return fallback;
 }
 
 export function allChords(lines) {

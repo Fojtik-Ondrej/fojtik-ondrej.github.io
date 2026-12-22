@@ -3,9 +3,10 @@ import { S, go, back, songById } from './state.js';
 import { db, uid } from './db.js';
 import { $, $$, toast, confirmDialog, progressOverlay, selectFolderOptions, icon } from './ui.js';
 import { esc, renderSongHTML } from './render.js';
-import { parseSong, detectNotation, guessTitle, makeChordFormatter, songKey } from './songtext.js';
+import { parseSong, guessNotation, guessTitle, makeChordFormatter, songKey } from './songtext.js';
 import { parseKey, keyToString } from './music.js';
-import { aiRead, imageToCanvas, checkNetwork } from './importers.js';
+import { imageToCanvas, checkNetwork, rotateCanvas, readCanvas, canvasToBlob } from './importers.js';
+import { aiConfig } from './settings.js';
 
 const NOTATION_LABEL = { cz: 'české (H, B)', int: 'mezinárodní (B, Bb)' };
 
@@ -13,12 +14,14 @@ export function viewEditor(route) {
   const isNew = route.id === 'new';
   const existing = isNew ? null : songById(route.id);
   if (!isNew && !existing) { go({ v: 'library', folder: null }, { replace: true }); return; }
-  const draft = isNew ? S.draft || { title: '', text: '', folderId: null, files: [], via: 'manual', warnings: [] } : null;
+  const draft = isNew ? S.draft || { title: '', artist: '', note: '', text: '', folderId: null, files: [], via: 'manual', warnings: [] } : null;
   const data = isNew
-    ? { title: draft.title, artist: '', key: '', mode: 'auto', folderId: draft.folderId, text: draft.text }
+    ? { title: draft.title, artist: draft.artist || '', note: draft.note || '', key: '', mode: 'auto', folderId: draft.folderId, text: draft.text }
     : { title: existing.title, artist: existing.artist || '', key: existing.key || '', mode: existing.srcNotationMode || 'auto', folderId: existing.folderId || null, text: existing.text };
   const images = isNew ? draft.files || [] : [];
   const urls = images.map((f) => URL.createObjectURL(f));
+  const rots = images.map(() => 0);
+  const live = () => $('#f-text') !== null; // editor je pořád na obrazovce
   let dirty = false;
   let tab = 'text';
 
@@ -29,10 +32,12 @@ export function viewEditor(route) {
       <button class="btn primary sm" id="b-save">Uložit</button>
     </header>
     <div class="form scroll">
+      ${isNew && draft.failed ? `<div class="banner warn">Fotku se nepodařilo přečíst: ${esc(draft.failed)}<br>Otoč ji, pokud je na boku, a dole zvol „Přečíst znovu“ (offline nebo AI), nebo text napiš ručně.</div>` : ''}
       ${isNew && draft.via !== 'manual' ? `<div class="banner">Přečteno automaticky (${draft.via.includes('ocr') ? 'OCR offline' : draft.via === 'ai' ? 'AI' : draft.via}). Projdi text a oprav chyby, hlavně v akordech.${draft.warnings.map((w) => `<br>• ${esc(w)}`).join('')}</div>` : ''}
-      ${urls.length ? `<details class="orig"><summary>Původní fotka (${urls.length})</summary>${urls.map((u) => `<img src="${u}" alt="Původní obrázek písničky">`).join('')}</details>` : ''}
+      ${urls.length ? `<details class="orig" ${draft?.failed ? 'open' : ''}><summary>Původní fotka (${urls.length})</summary>${urls.map((u, i) => `<figure><img id="img-${i}" src="${u}" alt="Původní obrázek písničky"><button class="btn sm" data-rot="${i}">↻ Otočit</button></figure>`).join('')}<p class="hint">Je fotka na boku nebo vzhůru nohama? Otoč ji a pak dole zvol „Přečíst znovu“.</p></details>` : ''}
       <label class="lbl">Název<input class="field" id="f-title" type="text" value="${esc(data.title)}" placeholder="Název písničky" autocomplete="off"></label>
       <label class="lbl">Interpret <span class="muted">(nepovinné)</span><input class="field" id="f-artist" type="text" value="${esc(data.artist)}" autocomplete="off"></label>
+      <label class="lbl">Poznámka <span class="muted">(nepovinné, např. Capo 2)</span><input class="field" id="f-note" type="text" value="${esc(data.note)}" autocomplete="off"></label>
       <div class="two">
         <label class="lbl">Původní tónina<input class="field" id="f-key" type="text" value="${esc(data.key)}" placeholder="automaticky (např. Am)" autocomplete="off" autocapitalize="characters"></label>
         <label class="lbl">Zápis akordů v textu<select class="field" id="f-mode"><option value="auto">Automaticky</option><option value="cz">${NOTATION_LABEL.cz}</option><option value="int">${NOTATION_LABEL.int}</option></select></label>
@@ -42,7 +47,7 @@ export function viewEditor(route) {
       <div id="pane-text">
         <textarea id="f-text" class="mono" wrap="off" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" aria-label="Text písničky s akordy"></textarea>
         <p class="hint">Akordy piš na samostatný řádek nad text, přesně nad slabiku. Funguje i zápis [Am] přímo v textu. Pro zarovnání používej mezery.</p>
-        ${images.length ? `<button class="btn" id="b-ai">✨ Přečíst znovu pomocí AI</button>` : ''}
+        ${images.length ? `<div class="btnrow"><button class="btn" id="b-ocr">Přečíst znovu offline</button><button class="btn" id="b-ai">✨ Přečíst znovu pomocí AI (${aiConfig(S.settings).provider === 'anthropic' ? 'Claude' : 'ChatGPT'})</button></div>` : ''}
       </div>
       <div id="pane-preview" hidden><div class="scroll-preview songtext" id="preview" style="--fs:${S.settings.fontSize}px"></div></div>
     </div>
@@ -52,7 +57,7 @@ export function viewEditor(route) {
   ta.value = data.text;
 
   const mode = () => $('#f-mode').value;
-  const notationNow = () => (mode() === 'auto' ? detectNotation(parseSong(ta.value, 'cz')) || S.settings.defaultSrcNotation : mode());
+  const notationNow = () => (mode() === 'auto' ? guessNotation(ta.value, S.settings.defaultSrcNotation) : mode());
 
   const renderPreview = () => {
     const n = notationNow();
@@ -86,7 +91,7 @@ export function viewEditor(route) {
     const text = ta.value.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n+$/, '') + '\n';
     if (!text.trim()) { toast('Písnička je prázdná.'); return; }
     const m = mode();
-    const notation = m === 'auto' ? detectNotation(parseSong(text, 'cz')) || S.settings.defaultSrcNotation : m;
+    const notation = m === 'auto' ? guessNotation(text, S.settings.defaultSrcNotation) : m;
     const keyStr = $('#f-key').value.trim();
     if (keyStr && !parseKey(keyStr, notation)) { toast('Tónině „' + keyStr + '“ nerozumím. Zkus třeba Am, C, F#m, Bb…', 4500); $('#f-key').focus(); return; }
     const title = $('#f-title').value.trim() || guessTitle(text) || 'Bez názvu';
@@ -94,6 +99,7 @@ export function viewEditor(route) {
     Object.assign(song, {
       title,
       artist: $('#f-artist').value.trim(),
+      note: $('#f-note').value.trim(),
       key: keyStr,
       srcNotation: notation,
       srcNotationMode: m,
@@ -112,25 +118,75 @@ export function viewEditor(route) {
     else back({ v: 'song', id: song.id });
   };
 
+  // otočení fotky (jen náhled a následné čtení; původní soubor se nemění)
+  const canvasFor = async (i, max) => rotateCanvas(await imageToCanvas(images[i], max), rots[i]);
+  $('.orig')?.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-rot]');
+    if (!b) return;
+    const i = Number(b.dataset.rot);
+    rots[i] = (rots[i] + 90) % 360;
+    try {
+      const blob = await canvasToBlob(await canvasFor(i, 1400), 'image/jpeg', 0.8);
+      if (!live()) return;
+      const img = $('#img-' + i);
+      const old = img.src;
+      img.src = URL.createObjectURL(blob);
+      if (old.startsWith('blob:') && !urls.includes(old)) URL.revokeObjectURL(old);
+    } catch (err) { toast('Fotku se nepovedlo otočit', 4000); }
+  });
+
+  /** Dosadí výsledek čtení: text vždy, název/autora/poznámku jen do prázdných polí. */
+  const applyResult = async (r, label) => {
+    if (ta.value.trim() && dirty && !(await confirmDialog(`Nahradit současný text výsledkem (${label})?`, { ok: 'Nahradit' }))) return false;
+    ta.value = r.text;
+    const fill = (id, v) => { const el = $(id); if (v && !el.value.trim()) el.value = v; };
+    fill('#f-title', r.title);
+    fill('#f-artist', r.author);
+    fill('#f-note', r.note);
+    dirty = true;
+    return true;
+  };
+
+  $('#b-ocr')?.addEventListener('click', async () => {
+    const prog = progressOverlay('Čtu fotku offline');
+    try {
+      const parts = [];
+      for (let i = 0; i < images.length; i++) {
+        const r = await readCanvas(await canvasFor(i, 3200), { notation: S.settings.defaultSrcNotation, settings: S.settings, mode: 'offline', onProgress: (m) => prog.update(m.status || 'Rozpoznávám…', m.progress) });
+        parts.push(r.text.trim());
+      }
+      prog.close();
+      if (!live()) return;
+      if (await applyResult({ text: parts.join('\n\n') + '\n' }, 'offline')) toast('Hotovo, zkontroluj výsledek');
+    } catch (e) {
+      prog.close();
+      toast(e.message || 'Čtení se nepovedlo', 6000);
+    }
+  });
+
   $('#b-ai')?.addEventListener('click', async () => {
-    if (!S.settings.apiKey) { toast('Nejdřív vlož API klíč v Nastavení → Rozpoznávání.', 5000); return; }
+    const cfg = aiConfig(S.settings);
+    const who = cfg.provider === 'anthropic' ? 'Claude' : 'ChatGPT';
+    if (!cfg.key) { toast(`Nejdřív vlož API klíč k ${who} v Nastavení → Rozpoznávání textu z fotek.`, 5500); return; }
     const net = checkNetwork(S.settings);
     if (net === 'blocked') { toast('AI je povolená jen přes Wi-Fi a telefon teď Wi-Fi nepoužívá.', 5000); return; }
     if (net === 'unknown' && !(await confirmDialog('Nedokážu ověřit, jestli jsi na Wi-Fi. Pokračovat a poslat fotku do AI?', { ok: 'Pokračovat' }))) return;
-    const prog = progressOverlay('AI čte písničku');
+    const prog = progressOverlay(`${who} čte písničku`);
     try {
       prog.update('Odesílám fotku…', 0.3);
-      const canvases = [];
-      for (const f of images) canvases.push(await imageToCanvas(f, 2000));
-      const text = await aiRead(canvases, S.settings);
+      const parts = [];
+      let meta = { title: '', author: '', note: '' };
+      for (let i = 0; i < images.length; i++) {
+        const r = await readCanvas(await canvasFor(i, 2000), { settings: S.settings, mode: 'ai' });
+        parts.push(r.text.trim());
+        meta = { title: meta.title || r.title, author: meta.author || r.author, note: meta.note || r.note };
+      }
       prog.close();
-      if (ta.value.trim() && dirty && !(await confirmDialog('Nahradit současný text výsledkem z AI?', { ok: 'Nahradit' }))) return;
-      ta.value = text;
-      dirty = true;
-      toast('Hotovo, zkontroluj výsledek');
+      if (!live()) return;
+      if (await applyResult({ ...meta, text: parts.join('\n\n') + '\n' }, who)) toast('Hotovo, zkontroluj výsledek');
     } catch (e) {
       prog.close();
-      toast(e.message || 'AI se nepovedlo', 6000);
+      toast(e.message || 'AI se nepovedlo', 7000);
     }
   });
   if (isNew && draft.via === 'manual') setTimeout(() => $('#f-title')?.focus(), 80);

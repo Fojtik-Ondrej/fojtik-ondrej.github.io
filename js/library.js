@@ -120,6 +120,8 @@ export async function runImport(files, folderId) {
   const parts = [];
   const warnings = [];
   let title = '';
+  let artist = '';
+  const notes = [];
   let via = '';
   try {
     for (let i = 0; i < files.length; i++) {
@@ -135,18 +137,26 @@ export async function runImport(files, folderId) {
       parts.push(r.text.trim());
       warnings.push(...r.warnings);
       title = title || r.title;
+      artist = artist || r.artist || '';
+      if (r.note) notes.push(r.note);
       via = r.via;
     }
   } catch (e) {
     prog.close();
     console.error(e);
-    toast(e.message || 'Import se nepovedl', 5000);
+    toast(e.message || 'Import se nepovedl', 6000);
+    // fotku nezahodíme: otevřeme editor s ní, jde ji otočit a zkusit přečíst znovu (offline nebo jinou AI)
+    const imgs = files.filter((f) => f.type?.startsWith('image/'));
+    if (!ctrl.cancelled && imgs.length === files.length) {
+      S.draft = { title: '', artist: '', note: '', text: '', folderId: folderId || null, files: imgs, via: 'manual', failed: e.message || 'Čtení se nepovedlo.', warnings: [] };
+      go({ v: 'edit', id: 'new' });
+    }
     return;
   }
   prog.close();
   const text = parts.join('\n\n') + '\n';
   if (!text.trim()) { toast('Nepodařilo se v souboru najít žádný text.', 5000); return; }
-  S.draft = { title, text, folderId: folderId || null, files: files.filter((f) => f.type?.startsWith('image/')), via, warnings: [...new Set(warnings)] };
+  S.draft = { title, artist, note: [...new Set(notes)].join('; '), text, folderId: folderId || null, files: files.filter((f) => f.type?.startsWith('image/')), via, warnings: [...new Set(warnings)] };
   go({ v: 'edit', id: 'new' });
 }
 

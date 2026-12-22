@@ -258,6 +258,7 @@ export function viewSong(route) {
       <button class="btn tog" id="b-simple" aria-pressed="false">Snadné<br><small>hmaty</small></button>
     </div>
     <div class="infoline" id="info"></div>
+    ${song.note ? `<div class="noteline" id="note">📝 ${esc(song.note)}</div>` : ''}
     <main class="scroll" id="scroll" style="--fs:${S.settings.fontSize}px"><div class="songtext" id="song"></div></main>
     <footer class="playbar">
       <button class="icon-btn big" id="b-play" aria-label="Spustit automatický posun">${icon('play')}</button>

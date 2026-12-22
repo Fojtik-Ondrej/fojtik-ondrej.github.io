@@ -13,7 +13,9 @@ Aplikace pro hraní písniček s akordy na kytaru. Běží v telefonu jako norm�
 - **Automatický posun**, nastavitelná rychlost, nevypínání displeje.
 - **Velikost písma**: roztažením dvou prstů. Vpravo dole je vidět procento oproti původní velikosti, klepnutím se vrátí na 100 %.
 - **Tmavý režim**, české (H, B) i mezinárodní (B, Bb) označení akordů.
-- **Čtení textu**: offline v telefonu (výchozí), nebo volitelně přes AI (vlastní API klíč, jen přes Wi-Fi, jde zapnout v Nastavení).
+- **Čtení textu**: offline v telefonu (výchozí), nebo volitelně přes AI: **ChatGPT** (výchozí volba) nebo **Claude**, s vlastním API klíčem, jen přes Wi-Fi.
+- **Chytré čtení stránky s notami**: AI pozná název a autora, vynechá noty a ručně dopsané poznámky, repetice napíše jen jednou a „Capo 2“ uloží do poznámky (kapodastr se sám nenastaví).
+- **B/H**: aplikace sama rozpozná, jestli „B“ v písničce znamená Bb, nebo H (podle toho, které akordy k sobě sedí).
 
 ## Jak to dostat do telefonu
 
@@ -54,7 +56,8 @@ Adresu aplikace zadej na [pwabuilder.com](https://www.pwabuilder.com), vytvoří
 ## Rady k fotkám a importu
 
 - Foť rovně, při dobrém světle, tak aby text vyplnil celý záběr. Čím víc textu na fotce, tím lépe.
-- **Tištěný text** se čte dobře. **Ručně psané poznámky** offline téměř nepřečte, na ty zapni AI v Nastavení → Rozpoznávání textu (potřebuje API klíč) nebo je v editoru opiš.
+- **Tištěný text** se čte dobře. **Ručně psané poznámky** offline téměř nepřečte, na ty zapni AI (viz níž) nebo je v editoru opiš.
+- **Fotka na boku?** V editoru otevři „Původní fotka“, klepni na „↻ Otočit“ a dole zvol „Přečíst znovu“ (offline, nebo AI).
 - Po každém importu se otevře editor. Zkontroluj hlavně akordy a jejich zarovnání nad slabikami. Karta **Náhled** ukáže výsledek, jak ho uvidíš při hraní.
 - **Word**: pokud je v dokumentu akord nad slovy zarovnaný mezerami v písmu s pevnou šířkou (Courier), přenese se přesně. V jiných písmech se akordy mohou posunout a je potřeba je opravit v editoru.
 - Zápis v textu lze psát i takto: `Pod [Am]mostem [G]stál`.
@@ -71,3 +74,23 @@ Adresu aplikace zadej na [pwabuilder.com](https://www.pwabuilder.com), vytvoří
 Žádný build, žádné závislosti pro běh. Čistý HTML/CSS/JS, uložení v IndexedDB, offline pomocí service workeru. Jen knihovny ve složce `vendor/` (viz `THIRD_PARTY.md`).
 
 Testy pro vývoj: `node --test tests/*.test.mjs` (ve vývojové kopii, nejsou součástí tohoto balíčku).
+
+
+## AI (ChatGPT nebo Claude)
+
+1. V Nastavení → Rozpoznávání textu z fotek zvol „Pomocí AI“ a vyber, která AI se má použít (výchozí je ChatGPT).
+2. **ChatGPT**: klíč vytvoř na platform.openai.com v sekci API keys. Předplatné ChatGPT Plus na API neplatí, API se platí zvlášť předplaceným kreditem. **Claude**: klíč z console.anthropic.com.
+3. Klíč vlož do aplikace. Zůstává jen v tvém telefonu a posílá se jen na api.openai.com, resp. api.anthropic.com.
+4. U ChatGPT klepni na „Načíst seznam modelů“: ověří se, že klíč funguje, a vybereš model, který tvůj účet má. Pokud AI hlásí „model neexistuje“, vyber jiný.
+5. Fotka se do AI odešle jen když ji nahraješ s volbou „Pomocí AI“. Volba „jen přes Wi-Fi“ je ve výchozím stavu zapnutá.
+6. Výsledek vždy zkontroluj, AI se může splést (hlavně u ručního písma).
+
+## Co je nového ve verzi 1.1
+
+- Volba ChatGPT / Claude (výchozí ChatGPT), každý má vlastní klíč a model.
+- AI vrací název, autora, poznámku a text; vynechá noty a ruční dopsávky.
+- Pole „Poznámka“ u písničky (zobrazí se pod záhlavím).
+- Otočení fotky a opětovné přečtení v editoru.
+- Automatické určení B/H podle harmonie.
+- Když AI při importu selže, fotka zůstane v editoru.
+- Aktualizace: nahraj nové soubory na GitHub a v aplikaci ji dvakrát zavři a otevři.
