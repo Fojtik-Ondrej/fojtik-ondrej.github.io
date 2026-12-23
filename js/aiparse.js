@@ -1,20 +1,12 @@
 // AI: prompt, rozbor odpovědi a srozumitelné chyby. Bez závislostí na prohlížeči (běží i v Node – testy).
 
-export const AI_PROMPT = `Na fotce nebo skenu je písnička s akordy. Stránka může být otočená a může být notový zápis s akordovými značkami. Vytáhni z ní jen to, co potřebuje kytarista při zpěvu, a vrať to jako JSON.
-
-Vrať přesně jeden JSON objekt a nic dalšího:
-{"title": "", "author": "", "note": "", "text": ""}
-
-title: Název písničky, nejvýraznější (největší) nápis nahoře. Jen název, bez závorek, bez autora. Když ho nepoznáš, "".
-author: Autor nebo interpret, jen pokud je na stránce uvedený. Nic nehledej na internetu a nic si nedomýšlej, jinak "".
-note: Kapodastr, ladění nebo tempo, pokud jsou na stránce (např. "Capo 2"). Jinak "". Kapodastr nikdy nezapočítávej do akordů.
-text: Samotná písnička, řádky odděluj znakem nového řádku.
-
-FORMÁT TEXTU (velmi důležité)
+/** Pravidla pro zápis textu, společná pro jednu písničku i celý zpěvník. */
+export const TEXT_RULES = `FORMÁT TEXTU (velmi důležité)
 - Akordy piš přímo do řádku se slovy, v hranatých závorkách, těsně PŘED slabiku, nad kterou akord stojí na stránce: "[C6]Ty [Cmaj7]jsi, Bože věrný". Žádné zarovnávání mezerami a žádné samostatné řádky s akordy nad textem. Akord může být i uprostřed slova: "Bo[Am]že".
-- Akordy přepiš přesně, jak jsou napsané (Bmi, D/F#, (D), H, B, C6, F#°). Nic netransponuj a nepřepisuj do jiného zápisu.
+- Akordy přepiš přesně, jak jsou napsané (Bmi, D/F#, (D), H, B, C6, F#°). Nic netransponuj a nepřepisuj do jiného zápisu. Jediná výjimka: v českých zpěvnících se moll často píše malým písmenem (a, e, fis, h, dmi, ami). Takový akord přepiš velkým písmenem s koncovkou mi: Ami, Emi, F#mi, Hmi, Dmi.
 - Akordy bez slov (předehra, mezihra, dohra) napiš na samostatný řádek jen jako akordy: "[Am] [G] [F]".
 - Slova přepiš česky, s diakritikou, nic nepřidávej a nevynechávej. Co je nečitelné, nahraď znakem ?.
+- Mezery: mezera patří jen MEZI slova, nikdy doprostřed slova. Text v notách bývá pod notami roztažený s velkými mezerami, ale to nejsou mezery mezi slovy. Slova poznáš podle významu: "sil-něj-ší" je "silnější", "j e" je "je", nikdy "siln ější" ani "j e".
 - Každý řádek patří jen té sloce, ve které stojí. Nikdy nepřenášej slova z jedné sloky do druhé, každá sloka má vlastní slova.
 
 SLOKY
@@ -30,6 +22,18 @@ CO VYNECHAT
 - Cokoli napsané rukou (akordy, poznámky, šipky, škrtance, podtržení). Výjimka: pokud je celá stránka psaná rukou, přepiš ji celou.
 - Pomlčky mezi slabikami. V notách bývají slova rozdělená ("Bo-že věr-ný", "Pa - ne"): spoj je do celých slov ("Bože věrný", "Pane"). Pomlčku napiš jen tehdy, když jsi si 100% jistý, že do slova patří, což se stává téměř nikdy. Čárky a čáry protažení slabiky (____) taky vynech.
 - Do pole text nikdy nepiš název, autora, poznámku ani žádné složené závorky.`;
+
+export const AI_PROMPT = `Na fotce nebo skenu je písnička s akordy. Stránka může být otočená a může být notový zápis s akordovými značkami. Vytáhni z ní jen to, co potřebuje kytarista při zpěvu, a vrať to jako JSON.
+
+Vrať přesně jeden JSON objekt a nic dalšího:
+{"title": "", "author": "", "note": "", "text": ""}
+
+title: Název písničky, nejvýraznější (největší) nápis nahoře. Jen název, bez závorek, bez autora. Když ho nepoznáš, "".
+author: Autor nebo interpret, jen pokud je na stránce uvedený. Nic nehledej na internetu a nic si nedomýšlej, jinak "".
+note: Kapodastr, ladění nebo tempo, pokud jsou na stránce (např. "Capo 2"). Jinak "". Kapodastr nikdy nezapočítávej do akordů.
+text: Samotná písnička, řádky odděluj znakem nového řádku.
+
+${TEXT_RULES}`;
 
 /** Najde v odpovědi JSON a vrátí { title, author, note, text } (vždy samé řetězce). */
 export function parseAiResult(raw) {
@@ -50,6 +54,49 @@ export function parseAiResult(raw) {
   return finish({ title: str(obj.title), author: str(obj.author ?? obj.artist), note: str(obj.note), text: obj.text });
 }
 
+const VALID1 = new Set(['a', 'i', 'k', 'o', 'ó', 's', 'u', 'v', 'z']); // jednopísmenná česká slova
+const VOWELLESS = new Set(['pln', 'vlk', 'krk', 'prst', 'smrt', 'čtvrt', 'trh', 'vrch', 'hrst', 'pst', 'hm', 'hmm', 'brr', 'ps', 'ch']);
+const CHORDISH = /^[A-Ha-h][#b]?(mi|m|maj7?|dim|aug|sus[24]?|add\d+)?\d*(\/[A-Ha-h][#b]?)?[°+]?$/;
+
+/**
+ * Spojí slova, která AI rozdělila mezerou: "j e" → "je", "siln ější" → "silnější".
+ * Jen jistá pravidla: osamělé písmeno, které není české slovo (a i k o s u v z), a slovo, které nemůže začínat na ě/ů/ň/ý.
+ * Řádky složené jen z akordů se nechávají být.
+ */
+export function fixSplitWords(text) {
+  const core = (t) => t.replace(/\[[^\]]*\]/g, '');
+  const letters = (t) => core(t).replace(/[^\p{L}]/gu, '');
+  return String(text).split('\n').map((line) => {
+    if (/ {2}/.test(line) || !line.trim()) return line;
+    const t = line.split(' ');
+    if (t.every((x) => !core(x) || CHORDISH.test(core(x).replace(/[()]/g, '')))) return line; // jen akordy
+    for (let i = 0; i < t.length - 1;) {
+      const ca = core(t[i]);
+      const cb = core(t[i + 1]);
+      const la = letters(t[i]);
+      const lb = letters(t[i + 1]);
+      const aPure = /^\p{L}+$/u.test(ca);
+      let join = false;
+      if (aPure && lb && /^\p{Ll}/u.test(cb)) {
+        const fragA = la.length === 1 ? !VALID1.has(la.toLowerCase()) : !/[aeiouyáéěíóúůý]/i.test(la) && !VOWELLESS.has(la.toLowerCase());
+        // osamělé písmeno za slovem patří k tomuto slovu jen tehdy, když za ním už další slovo nenásleduje ("nikd y,"),
+        // jinak může být začátkem dalšího rozděleného slova ("Pane j e můj")
+        const nextWord = t[i + 2] !== undefined && /^\p{Ll}/u.test(core(t[i + 2]));
+        const fragB = /^\p{L}[^\p{L}]*$/u.test(cb) && lb.length === 1 && !VALID1.has(lb) && la.length >= 1 && (!nextWord || /[^\p{L}]$/u.test(cb));
+        const badStart = /^[ěůňý]/u.test(cb);
+        join = fragA || fragB || badStart;
+      }
+      if (join) { t.splice(i, 2, t[i] + t[i + 1]); if (i > 0) i--; } else i++;
+    }
+    return t.join(' ');
+  }).join('\n');
+}
+
+/** Úklid textu písně od AI (pomlčky ve slovech, rozdělená slova, mezery na koncích). */
+export function cleanAiText(text) {
+  return tidyText(fixSplitWords(removeSyllableHyphens(String(text ?? ''))));
+}
+
 /** Společný úklid: direktivy {title: …}, pomlčky ve slovech, mezery. Hodnoty z polí mají přednost před direktivami. */
 function finish({ title = '', author = '', note = '', text = '' }) {
   const d = extractDirectives(text);
@@ -57,7 +104,7 @@ function finish({ title = '', author = '', note = '', text = '' }) {
     title: cleanTitle(title) || d.title,
     author: author || d.author,
     note: note || d.note,
-    text: tidyText(removeSyllableHyphens(d.text)),
+    text: tidyText(fixSplitWords(removeSyllableHyphens(d.text))),
   };
 }
 

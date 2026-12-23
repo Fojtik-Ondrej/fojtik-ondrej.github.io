@@ -6,7 +6,7 @@ import { $, toast, confirmDialog, icon } from './ui.js';
 import { esc } from './render.js';
 import { warmUpOcr, listOpenAiModels } from './importers.js';
 
-export const APP_VERSION = '1.1.1';
+export const APP_VERSION = '1.2.0';
 
 const plural = (n, one, few, many) => `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
 

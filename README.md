@@ -85,6 +85,25 @@ Testy pro vývoj: `node --test tests/*.test.mjs` (ve vývojové kopii, nejsou so
 5. Fotka se do AI odešle jen když ji nahraješ s volbou „Pomocí AI“. Volba „jen přes Wi-Fi“ je ve výchozím stavu zapnutá.
 6. Výsledek vždy zkontroluj, AI se může splést (hlavně u ručního písma).
 
+## Celý zpěvník z PDF
+
+1. Klepni na **+** → **Celý zpěvník z PDF**, vyber PDF.
+2. Zvol složku (výchozí je nová složka podle názvu souboru) a které strany číst. Doporučuju nejdřív **1-6**, zkontrolovat výsledek a teprve pak pustit zbytek.
+3. Každá strana se pošle AI jako obrázek, takže funguje i u skenů a smíšených PDF. AI pozná, kde písně začínají, i když jsou na straně dvě, a spojí písně, které pokračují na další straně.
+4. Názvy se berou z obsahu zpěvníku (pokud ho PDF má), číslo písně se do názvu nedává. Najdeš ho v podtitulku („č. 47“) a jde podle něj hledat.
+5. Všechno se ukládá průběžně. Když import přerušíš nebo se zastaví, při dalším spuštění stejného PDF aplikace nabídne pokračování od další strany a už uložené písně nezdvojí.
+6. Co si AI není jistá (chybí název nebo akordy, nečitelné místo, podezřelé číslo), má v seznamu značku ⚠. Zapni filtr „Ke kontrole“, v písničce je důvod a tlačítko „V pořádku“.
+7. Nepovedené strany (výpadek sítě a podobně) uvidíš v souhrnu s tlačítkem „Zkusit nepovedené“. Souhrn také napíše, které písně z obsahu se nenašly.
+
+Čtení stojí z tvého API kreditu jedno volání na stranu. Při čtení nech telefon zapnutý a aplikaci otevřenou.
+
+## Co je nového ve verzi 1.2
+
+- Import celého zpěvníku z PDF (viz výše).
+- AI hlídá mezery ve slovech. Rozdělená slova („j e“, „siln ější“) se navíc opraví v aplikaci.
+- Moll zapsaný malým písmenem (a, e, fis, h) se převede na Ami, Emi, F#mi, Hmi.
+- Oprava: při úpravě uložené písničky se poznámka už neztratí.
+
 ## Co je nového ve verzi 1.1.1
 
 - Sloky s čísly na začátku řádku se vypíšou jako „1. sloka“, „2. sloka“. Sloka, která pokračuje na další osnově, se nerozdělí.

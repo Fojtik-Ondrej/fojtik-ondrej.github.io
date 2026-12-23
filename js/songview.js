@@ -259,6 +259,7 @@ export function viewSong(route) {
     </div>
     <div class="infoline" id="info"></div>
     ${song.note ? `<div class="noteline" id="note">📝 ${esc(song.note)}</div>` : ''}
+    ${song.review ? `<div class="noteline warn" id="review"><span>⚠ Ke kontrole: ${esc(song.review)}</span><button class="btn sm" id="b-reviewed">V pořádku</button></div>` : ''}
     <main class="scroll" id="scroll" style="--fs:${S.settings.fontSize}px"><div class="songtext" id="song"></div></main>
     <footer class="playbar">
       <button class="icon-btn big" id="b-play" aria-label="Spustit automatický posun">${icon('play')}</button>
@@ -324,6 +325,12 @@ export function viewSong(route) {
     else V.lastTap = { el: k, t: now };
   });
   attachPinch($('#scroll'));
+  $('#b-reviewed')?.addEventListener('click', async () => {
+    song.review = '';
+    $('#review')?.remove();
+    if (S.songs.includes(song)) await db.patchSong(song);
+    toast('Označeno jako zkontrolované');
+  });
   $('#zoom').onclick = () => { setZoom(DEFAULT_FONT); toast('Velikost písma vrácena na původní'); };
   $('#b-fsm').onclick = () => setZoom(S.settings.fontSize - 1);
   $('#b-fsp').onclick = () => setZoom(S.settings.fontSize + 1);

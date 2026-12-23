@@ -1,6 +1,7 @@
 // Import písní: TXT / ChordPro, Word (.docx), PDF, fotky (OCR offline nebo AI).
 import { layoutToText } from './layout.js';
 import { guessTitle } from './songtext.js';
+import { BOOK_PROMPT, BOOK_SCHEMA, parseBookPage } from './songbook.js';
 import { AI_PROMPT, extractDirectives, parseAiResult, explainAiError, openaiText, filterOpenAiModels } from './aiparse.js';
 import { aiConfig } from './settings.js';
 import { removeRedInk } from './redink.js';
@@ -137,10 +138,10 @@ export function rotateCanvas(canvas, deg) {
   return out;
 }
 
-async function toJpeg(src) {
+async function toJpeg(src, maxSide = 2400) {
   if (!(src instanceof HTMLCanvasElement)) return src;
   const small = document.createElement('canvas');
-  const sc = Math.min(1, 2400 / Math.max(src.width, src.height));
+  const sc = Math.min(1, maxSide / Math.max(src.width, src.height));
   small.width = Math.round(src.width * sc);
   small.height = Math.round(src.height * sc);
   small.getContext('2d').drawImage(src, 0, 0, small.width, small.height);
@@ -150,7 +151,10 @@ async function toJpeg(src) {
 async function readError(res, provider) {
   let msg = '';
   try { msg = (await res.json()).error?.message || ''; } catch { /* nic */ }
-  return new Error(explainAiError(provider, res.status, msg));
+  const e = new Error(explainAiError(provider, res.status, msg));
+  e.status = res.status;
+  e.retryable = res.status === 429 || res.status >= 500;
+  return e;
 }
 
 async function netFetch(url, init, provider) {
@@ -159,26 +163,24 @@ async function netFetch(url, init, provider) {
   } catch (e) {
     if (e?.name === 'AbortError') throw e;
     const name = provider === 'anthropic' ? 'Claude' : 'ChatGPT';
-    throw new Error(`${name}: spojení se nepovedlo. Zkontroluj internet. Kdyby byl internet v pořádku, služba možná nepovoluje volání přímo z prohlížeče.`);
+    const err = new Error(`${name}: spojení se nepovedlo. Zkontroluj internet. Kdyby byl internet v pořádku, služba možná nepovoluje volání přímo z prohlížeče.`);
+    err.retryable = true;
+    throw err;
   }
 }
 
-/**
- * Pošle fotky vybrané AI a vrátí { title, author, note, text }.
- * Funguje s ChatGPT (OpenAI) i Claude (Anthropic) podle nastavení.
- */
-export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
+/** Pošle obrázky AI (podle nastavení ChatGPT nebo Claude) a vrátí surový text odpovědi. */
+async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 'song', signal, maxSide = 2400 } = {}) {
   const { provider, key, model } = aiConfig(settings);
   if (!key) throw new Error(`Chybí API klíč ${provider === 'anthropic' ? 'ke Claude' : 'k ChatGPT'} (Nastavení → Rozpoznávání textu z fotek).`);
-  const blobs = [];
-  for (const src of canvasOrBlobs) blobs.push(await toJpeg(src));
   const datas = [];
-  for (const b of blobs) datas.push({ type: b.type || 'image/jpeg', data: await blobToBase64(b) });
-
-  let raw;
+  for (const src of canvasOrBlobs) {
+    const b = await toJpeg(src, maxSide);
+    datas.push({ type: b.type || 'image/jpeg', data: await blobToBase64(b) });
+  }
   if (provider === 'anthropic') {
     const content = datas.map((d) => ({ type: 'image', source: { type: 'base64', media_type: d.type, data: d.data } }));
-    content.push({ type: 'text', text: AI_PROMPT });
+    content.push({ type: 'text', text: prompt });
     const res = await netFetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       signal,
@@ -188,33 +190,57 @@ export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
         'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-access': 'true',
       },
-      body: JSON.stringify({ model: model || 'claude-sonnet-5-5', max_tokens: 8000, messages: [{ role: 'user', content }] }),
+      body: JSON.stringify({ model: model || 'claude-sonnet-5-5', max_tokens: 16000, messages: [{ role: 'user', content }] }),
     }, provider);
     if (!res.ok) throw await readError(res, provider);
     const json = await res.json();
-    raw = (json.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-  } else {
-    const content = [{ type: 'text', text: AI_PROMPT }];
-    for (const d of datas) content.push({ type: 'image_url', image_url: { url: `data:${d.type};base64,${d.data}`, detail: 'high' } });
-    const call = (extra) => netFetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      signal,
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-      // modely s úvahou počítají „přemýšlení“ do limitu, proto velkorysý limit
-      body: JSON.stringify({ model, max_completion_tokens: 16000, messages: [{ role: 'user', content }], ...extra }),
-    }, provider);
-    // nejdřív zkusíme vynutit platný JSON; když model schéma neumí, pošleme totéž bez něj
-    let res = await call({ response_format: { type: 'json_schema', json_schema: { name: 'song', strict: true, schema: SONG_SCHEMA } } });
-    if (res.status === 400) {
-      const msg = await res.clone().json().then((j) => j.error?.message || '').catch(() => '');
-      if (/response_format|json_schema|structured/i.test(msg)) res = await call({});
-    }
-    if (!res.ok) throw await readError(res, provider);
-    raw = openaiText(await res.json());
+    return (json.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
   }
+  const content = [{ type: 'text', text: prompt }];
+  for (const d of datas) content.push({ type: 'image_url', image_url: { url: `data:${d.type};base64,${d.data}`, detail: 'high' } });
+  const call = (extra) => netFetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    signal,
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+    // modely s úvahou počítají „přemýšlení“ do limitu, proto velkorysý limit
+    body: JSON.stringify({ model, max_completion_tokens: 16000, messages: [{ role: 'user', content }], ...extra }),
+  }, provider);
+  // nejdřív zkusíme vynutit platný JSON; když model schéma neumí, pošleme totéž bez něj
+  let res = await call({ response_format: { type: 'json_schema', json_schema: { name: schemaName, strict: true, schema } } });
+  if (res.status === 400) {
+    const msg = await res.clone().json().then((j) => j.error?.message || '').catch(() => '');
+    if (/response_format|json_schema|structured/i.test(msg)) res = await call({});
+  }
+  if (!res.ok) throw await readError(res, provider);
+  return openaiText(await res.json());
+}
+
+/** Zopakuje volání při přetížení služby nebo výpadku sítě (429, 5xx, spojení). */
+async function withRetry(fn, { tries = 4, signal } = {}) {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (signal?.aborted || e?.name === 'AbortError' || !e?.retryable || i >= tries - 1) throw e;
+      await new Promise((r) => setTimeout(r, [2500, 7000, 16000][i] ?? 16000));
+    }
+  }
+}
+
+/**
+ * Pošle fotky jedné písničky AI a vrátí { title, author, note, text }.
+ */
+export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
+  const raw = await withRetry(() => aiCall(canvasOrBlobs, settings, { prompt: AI_PROMPT, schema: SONG_SCHEMA, signal }), { signal });
   const r = parseAiResult(raw);
   if (!r.text.trim()) throw new Error('AI nevrátila žádný text. Zkus to znovu, případně s lépe nasvícenou fotkou.');
   return r;
+}
+
+/** Přečte jednu stranu zpěvníku: { kind, contents, songs } nebo { failed, reason }. */
+export async function aiReadBookPage(canvas, settings, { signal } = {}) {
+  const raw = await withRetry(() => aiCall([canvas], settings, { prompt: BOOK_PROMPT, schema: BOOK_SCHEMA, schemaName: 'songbook_page', signal, maxSide: 2600 }), { signal });
+  return parseBookPage(raw);
 }
 
 /** Načte z účtu OpenAI seznam modelů (zároveň ověří, že klíč funguje a prohlížeč smí volat API). */
@@ -245,6 +271,31 @@ async function getPdfjs() {
     });
   }
   return pdfjsPromise;
+}
+
+/** Otevře PDF a vrátí { numPages, render(n, maxSide) → canvas, destroy() }. */
+export async function openPdfDoc(file) {
+  const pdfjs = await getPdfjs();
+  const task = pdfjs.getDocument({ data: await file.arrayBuffer() });
+  const doc = await task.promise;
+  return {
+    numPages: doc.numPages,
+    async render(n, maxSide = 2600) {
+      const page = await doc.getPage(n);
+      const v1 = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: Math.min(4, maxSide / Math.max(v1.width, v1.height)) });
+      const c = document.createElement('canvas');
+      c.width = Math.round(vp.width);
+      c.height = Math.round(vp.height);
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      page.cleanup();
+      return c;
+    },
+    destroy() { try { task.destroy(); } catch { /* nevadí */ } },
+  };
 }
 
 export async function readPdf(file, { notation = 'cz', onProgress, settings = {} } = {}) {

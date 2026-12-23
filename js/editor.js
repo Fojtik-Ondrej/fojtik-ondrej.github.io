@@ -18,8 +18,8 @@ export function viewEditor(route) {
   if (!isNew && !existing) { go({ v: 'library', folder: null }, { replace: true }); return; }
   const draft = isNew ? S.draft || { title: '', artist: '', note: '', text: '', folderId: null, files: [], via: 'manual', warnings: [] } : null;
   const data = isNew
-    ? { title: draft.title, artist: draft.artist || '', note: draft.note || '', key: '', mode: 'auto', folderId: draft.folderId, text: draft.text }
-    : { title: existing.title, artist: existing.artist || '', key: existing.key || '', mode: existing.srcNotationMode || 'auto', folderId: existing.folderId || null, text: existing.text };
+    ? { title: draft.title, number: '', artist: draft.artist || '', note: draft.note || '', key: '', mode: 'auto', folderId: draft.folderId, text: draft.text }
+    : { title: existing.title, number: existing.number || '', artist: existing.artist || '', note: existing.note || '', key: existing.key || '', mode: existing.srcNotationMode || 'auto', folderId: existing.folderId || null, text: existing.text };
   const images = isNew ? draft.files || [] : [];
   const urls = images.map((f) => URL.createObjectURL(f));
   const rots = images.map(() => 0);
@@ -39,6 +39,8 @@ export function viewEditor(route) {
       ${urls.length ? `<details class="orig" ${draft?.failed ? 'open' : ''}><summary>Původní fotka (${urls.length})</summary>${urls.map((u, i) => `<figure><img id="img-${i}" src="${u}" alt="Původní obrázek písničky"><button class="btn sm" data-rot="${i}">↻ Otočit</button></figure>`).join('')}<label class="setrow"><span class="st"><b>Ignorovat červené psaní</b><small>Smaže z fotky vše červené (ručně dopsané akordy). Náhled ukazuje, co se bude číst.</small></span><input type="checkbox" class="switch" id="f-red" ${S.settings.removeRed ? 'checked' : ''}></label><p class="hint">Je fotka na boku nebo vzhůru nohama? Otoč ji a pak dole zvol „Přečíst znovu“.</p></details>` : ''}
       <label class="lbl">Název<input class="field" id="f-title" type="text" value="${esc(data.title)}" placeholder="Název písničky" autocomplete="off"></label>
       <label class="lbl">Interpret <span class="muted">(nepovinné)</span><input class="field" id="f-artist" type="text" value="${esc(data.artist)}" autocomplete="off"></label>
+      ${data.number || existing?.bookId ? `<label class="lbl">Číslo ve zpěvníku <span class="muted">(nepovinné)</span><input class="field" id="f-number" type="text" inputmode="numeric" value="${esc(data.number)}" autocomplete="off"></label>` : ''}
+      ${existing?.review ? `<div class="banner warn">Ke kontrole: ${esc(existing.review)}<br>Po uložení se značka odstraní.</div>` : ''}
       <label class="lbl">Poznámka <span class="muted">(nepovinné, např. Capo 2)</span><input class="field" id="f-note" type="text" value="${esc(data.note)}" autocomplete="off"></label>
       <div class="two">
         <label class="lbl">Původní tónina<input class="field" id="f-key" type="text" value="${esc(data.key)}" placeholder="automaticky (např. Am)" autocomplete="off" autocapitalize="characters"></label>
@@ -103,6 +105,8 @@ export function viewEditor(route) {
       title,
       artist: $('#f-artist').value.trim() || dir.author,
       note: $('#f-note').value.trim() || dir.note,
+      number: $('#f-number') ? $('#f-number').value.trim() : song.number || '',
+      review: '',
       key: keyStr,
       srcNotation: notation,
       srcNotationMode: m,

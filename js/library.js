@@ -5,10 +5,11 @@ import { saveSettings } from './settings.js';
 import { $, $$, toast, openSheet, closeSheet, confirmDialog, promptDialog, menuSheet, pickFolder, progressOverlay, icon, norm, debounce } from './ui.js';
 import { esc } from './render.js';
 import { importFile } from './importers.js';
+import { openSongbookImport } from './songbookrun.js';
 import { parseSong, songKey, lyricsOnly } from './songtext.js';
 import { keyToString } from './music.js';
 
-const lib = { q: '', key: '' };
+const lib = { q: '', key: '', review: false };
 
 // ---------- údaje o písničce (s mezipamětí) ----------
 export function songNotation(song) { return song.srcNotation || S.settings.defaultSrcNotation; }
@@ -23,7 +24,7 @@ function info(song) {
     sig,
     keyStr: key ? keyToString(key, S.settings.notation) : '',
     lyrics: null,
-    norm: norm(song.title + ' ' + (song.artist || '')),
+    norm: norm(song.title + ' ' + (song.artist || '') + ' ' + (song.number || '')),
   };
   return song._info;
 }
@@ -177,6 +178,7 @@ export function openAddMenu(folderId) {
   const w = openSheet(`<h2>Přidat písničku</h2><div class="menu-list">
     <button class="menu-item" data-a="photo"><span class="mi">📷</span><span>Vyfotit písničku</span></button>
     <button class="menu-item" data-a="file"><span class="mi">📄</span><span>Nahrát obrázek, PDF, Word nebo text</span></button>
+    <button class="menu-item" data-a="book"><span class="mi">📚</span><span>Celý zpěvník z PDF (víc písniček najednou)</span></button>
     <button class="menu-item" data-a="text"><span class="mi">⌨️</span><span>Napsat nebo vložit text</span></button>
     <button class="menu-item" data-a="folder"><span class="mi">📁</span><span>Nová složka</span></button></div>`);
   w.addEventListener('click', (e) => {
@@ -185,6 +187,7 @@ export function openAddMenu(folderId) {
     const a = b.dataset.a;
     // výběr souboru musí vzniknout přímo z klepnutí, jinak ho prohlížeč zablokuje
     if (a === 'photo') pickFiles({ accept: 'image/*', capture: true }, folderId);
+    else if (a === 'book') openSongbookImport(folderId);
     else if (a === 'file') pickFiles({ accept: '.pdf,.docx,.txt,.cho,.chordpro,.crd,.md,image/*,application/pdf' }, folderId);
     closeSheet(w);
     if (a === 'text') { S.draft = { title: '', text: '', folderId: folderId || null, files: [], via: 'manual', warnings: [] }; setTimeout(() => go({ v: 'edit', id: 'new' }), 0); }
@@ -235,11 +238,12 @@ function sortSongs(list) {
 
 function songRow(song, { showPath = false, words = null } = {}) {
   const i = info(song);
-  const sub = [song.artist, showPath || lib.q ? folderPathName(song.folderId) : ''].filter(Boolean).join(' · ');
+  const sub = [song.number ? 'č. ' + song.number : '', song.artist, showPath || lib.q ? folderPathName(song.folderId) : ''].filter(Boolean).join(' · ');
   const snip = words && S.settings.fullTextSearch ? snippet(song, words) : '';
   return `<div class="row song" data-song="${esc(song.id)}" tabindex="0">
     <div class="row-main"><div class="row-title">${esc(song.title)}</div>
     ${sub ? `<div class="row-sub">${esc(sub)}</div>` : ''}${snip ? `<div class="row-snip">${snip}</div>` : ''}</div>
+    ${song.review ? `<span class="chip warn" title="${esc(song.review)}">⚠</span>` : ''}
     ${i.keyStr ? `<span class="chip key">${esc(i.keyStr)}</span>` : ''}
     <button class="icon-btn" data-more aria-label="Další možnosti">${icon('more')}</button></div>`;
 }
@@ -265,6 +269,9 @@ function updateList() {
     for (const f of childFolders(currentFolder)) html += folderRow(f);
   }
   if (lib.key) list = list.filter((s) => info(s).keyStr === lib.key);
+  const nRev = S.songs.filter((s) => s.review).length;
+  if (lib.review && !nRev) lib.review = false;
+  if (lib.review) list = list.filter((s) => s.review);
   sortSongs(list);
   for (const s of list) html += songRow(s, { words });
   if (!html) {
@@ -275,6 +282,8 @@ function updateList() {
          <div class="empty-actions"><button class="btn primary" data-empty="photo">📷 Vyfotit</button><button class="btn" data-empty="file">📄 Nahrát soubor</button><button class="btn" data-empty="text">⌨️ Napsat text</button></div></div>`;
   }
   root.innerHTML = html;
+  const rv = $('#revf');
+  if (rv) { rv.hidden = !nRev; $('span', rv).textContent = `Ke kontrole (${nRev})`; $('input', rv).checked = lib.review; }
   // seznam klíčů pro filtr
   const sel = $('#keyf');
   if (sel) {
@@ -309,6 +318,7 @@ export function viewLibrary(route) {
     <div class="searchrow">${icon('search')}<input id="q" type="search" placeholder="Hledat písničku…" value="${esc(lib.q)}" autocomplete="off" enterkeyhint="search"></div>
     <div class="filters">
       <label class="chip toggle"><input type="checkbox" id="fts" ${S.settings.fullTextSearch ? 'checked' : ''}><span>Hledat i v textu</span></label>
+      <label class="chip toggle" id="revf" hidden><input type="checkbox"><span>Ke kontrole</span></label>
       <select id="sort" aria-label="Řazení"><option value="title">A–Z</option><option value="newest">Nejnovější</option><option value="opened">Naposledy hrané</option></select>
       <select id="keyf" aria-label="Tónina"></select>
     </div>
@@ -324,6 +334,7 @@ export function viewLibrary(route) {
   $('#q').addEventListener('input', debounce((e) => { lib.q = e.target.value; updateList(); }, 120));
   $('#fts').addEventListener('change', (e) => { saveSettings({ fullTextSearch: e.target.checked }); S.settings.fullTextSearch = e.target.checked; updateList(); });
   $('#sort').addEventListener('change', (e) => { saveSettings({ sort: e.target.value }); S.settings.sort = e.target.value; updateList(); });
+  $('#revf input').addEventListener('change', (e) => { lib.review = e.target.checked; updateList(); });
   $('#keyf').addEventListener('change', (e) => { lib.key = e.target.value; updateList(); });
   $('.crumbs')?.addEventListener('click', (e) => {
     const a = e.target.closest('[data-crumb]');
@@ -334,7 +345,8 @@ export function viewLibrary(route) {
     if (empty) {
       const a = empty.dataset.empty;
       if (a === 'photo') pickFiles({ accept: 'image/*', capture: true }, currentFolder);
-      else if (a === 'file') pickFiles({ accept: '.pdf,.docx,.txt,.cho,.chordpro,.crd,.md,image/*,application/pdf' }, currentFolder);
+      else if (a === 'book') openSongbookImport(folderId);
+    else if (a === 'file') pickFiles({ accept: '.pdf,.docx,.txt,.cho,.chordpro,.crd,.md,image/*,application/pdf' }, currentFolder);
       else { S.draft = { title: '', text: '', folderId: currentFolder, files: [], via: 'manual', warnings: [] }; go({ v: 'edit', id: 'new' }); }
       return;
     }
