@@ -6,7 +6,7 @@ import { $, toast, confirmDialog, icon } from './ui.js';
 import { esc } from './render.js';
 import { warmUpOcr, listOpenAiModels } from './importers.js';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.1.1';
 
 const plural = (n, one, few, many) => `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
 
@@ -47,6 +47,7 @@ export function viewSettings() {
           <div class="btnrow"><button class="btn sm" id="b-models">Načíst seznam modelů</button></div><select class="field" id="model-pick" hidden aria-label="Dostupné modely"></select><small id="model-state" class="muted"></small></div>`
     : `<label class="setrow col"><span class="st"><b>API klíč Claude</b><small>Klíč vytvoříš na console.anthropic.com. Zůstává jen v tomhle telefonu a posílá se jen na api.anthropic.com.</small></span><input class="field" type="password" data-set="anthropicKey" value="${esc(st.anthropicKey)}" placeholder="sk-ant-…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
         <label class="setrow col"><span class="st"><b>Model Claude</b></span><input class="field" type="text" data-set="anthropicModel" value="${esc(st.anthropicModel)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`}
+        ${sw('removeRed', 'Ignorovat červené psaní', 'Před čtením (offline i AI) se z fotky smaže vše červené, třeba ručně dopsané akordy. Vypni, pokud máš tištěné červené akordy nebo nadpisy.')}
         ${sw('aiWifiOnly', 'AI jen přes Wi-Fi', 'Fotky se neodešlou přes mobilní data.')}
         <div class="setrow col"><span class="st"><b>Offline čtení fotek</b><small id="ocr-state">Při prvním použití se potřebné soubory načtou a uloží do telefonu. Můžeš je stáhnout hned, dokud jsi na Wi-Fi.</small></span><button class="btn" id="b-warm">Připravit offline rozpoznávání</button></div>
       </section>

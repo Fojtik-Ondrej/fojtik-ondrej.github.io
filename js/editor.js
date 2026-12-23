@@ -7,6 +7,8 @@ import { parseSong, guessNotation, guessTitle, makeChordFormatter, songKey } fro
 import { parseKey, keyToString } from './music.js';
 import { imageToCanvas, checkNetwork, rotateCanvas, readCanvas, canvasToBlob } from './importers.js';
 import { aiConfig } from './settings.js';
+import { removeRedInk } from './redink.js';
+import { extractDirectives } from './aiparse.js';
 
 const NOTATION_LABEL = { cz: 'české (H, B)', int: 'mezinárodní (B, Bb)' };
 
@@ -34,7 +36,7 @@ export function viewEditor(route) {
     <div class="form scroll">
       ${isNew && draft.failed ? `<div class="banner warn">Fotku se nepodařilo přečíst: ${esc(draft.failed)}<br>Otoč ji, pokud je na boku, a dole zvol „Přečíst znovu“ (offline nebo AI), nebo text napiš ručně.</div>` : ''}
       ${isNew && draft.via !== 'manual' ? `<div class="banner">Přečteno automaticky (${draft.via.includes('ocr') ? 'OCR offline' : draft.via === 'ai' ? 'AI' : draft.via}). Projdi text a oprav chyby, hlavně v akordech.${draft.warnings.map((w) => `<br>• ${esc(w)}`).join('')}</div>` : ''}
-      ${urls.length ? `<details class="orig" ${draft?.failed ? 'open' : ''}><summary>Původní fotka (${urls.length})</summary>${urls.map((u, i) => `<figure><img id="img-${i}" src="${u}" alt="Původní obrázek písničky"><button class="btn sm" data-rot="${i}">↻ Otočit</button></figure>`).join('')}<p class="hint">Je fotka na boku nebo vzhůru nohama? Otoč ji a pak dole zvol „Přečíst znovu“.</p></details>` : ''}
+      ${urls.length ? `<details class="orig" ${draft?.failed ? 'open' : ''}><summary>Původní fotka (${urls.length})</summary>${urls.map((u, i) => `<figure><img id="img-${i}" src="${u}" alt="Původní obrázek písničky"><button class="btn sm" data-rot="${i}">↻ Otočit</button></figure>`).join('')}<label class="setrow"><span class="st"><b>Ignorovat červené psaní</b><small>Smaže z fotky vše červené (ručně dopsané akordy). Náhled ukazuje, co se bude číst.</small></span><input type="checkbox" class="switch" id="f-red" ${S.settings.removeRed ? 'checked' : ''}></label><p class="hint">Je fotka na boku nebo vzhůru nohama? Otoč ji a pak dole zvol „Přečíst znovu“.</p></details>` : ''}
       <label class="lbl">Název<input class="field" id="f-title" type="text" value="${esc(data.title)}" placeholder="Název písničky" autocomplete="off"></label>
       <label class="lbl">Interpret <span class="muted">(nepovinné)</span><input class="field" id="f-artist" type="text" value="${esc(data.artist)}" autocomplete="off"></label>
       <label class="lbl">Poznámka <span class="muted">(nepovinné, např. Capo 2)</span><input class="field" id="f-note" type="text" value="${esc(data.note)}" autocomplete="off"></label>
@@ -46,7 +48,7 @@ export function viewEditor(route) {
       <div class="tabs" role="tablist"><button role="tab" class="on" data-tab="text">Text a akordy</button><button role="tab" data-tab="preview">Náhled</button></div>
       <div id="pane-text">
         <textarea id="f-text" class="mono" wrap="off" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" aria-label="Text písničky s akordy"></textarea>
-        <p class="hint">Akordy piš na samostatný řádek nad text, přesně nad slabiku. Funguje i zápis [Am] přímo v textu. Pro zarovnání používej mezery.</p>
+        <p class="hint">Akordy piš buď přímo do textu před slabiku ([Am]ahoj), nebo na samostatný řádek nad text a zarovnej je mezerami.</p>
         ${images.length ? `<div class="btnrow"><button class="btn" id="b-ocr">Přečíst znovu offline</button><button class="btn" id="b-ai">✨ Přečíst znovu pomocí AI (${aiConfig(S.settings).provider === 'anthropic' ? 'Claude' : 'ChatGPT'})</button></div>` : ''}
       </div>
       <div id="pane-preview" hidden><div class="scroll-preview songtext" id="preview" style="--fs:${S.settings.fontSize}px"></div></div>
@@ -88,18 +90,19 @@ export function viewEditor(route) {
   $('#b-back').onclick = leave;
 
   $('#b-save').onclick = async () => {
-    const text = ta.value.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n+$/, '') + '\n';
+    const dir = extractDirectives(ta.value);
+    const text = dir.text.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n+$/, '') + '\n';
     if (!text.trim()) { toast('Písnička je prázdná.'); return; }
     const m = mode();
     const notation = m === 'auto' ? guessNotation(text, S.settings.defaultSrcNotation) : m;
     const keyStr = $('#f-key').value.trim();
     if (keyStr && !parseKey(keyStr, notation)) { toast('Tónině „' + keyStr + '“ nerozumím. Zkus třeba Am, C, F#m, Bb…', 4500); $('#f-key').focus(); return; }
-    const title = $('#f-title').value.trim() || guessTitle(text) || 'Bez názvu';
+    const title = $('#f-title').value.trim() || dir.title || guessTitle(text) || 'Bez názvu';
     const song = existing || { id: uid(), created: Date.now() };
     Object.assign(song, {
       title,
-      artist: $('#f-artist').value.trim(),
-      note: $('#f-note').value.trim(),
+      artist: $('#f-artist').value.trim() || dir.author,
+      note: $('#f-note').value.trim() || dir.note,
       key: keyStr,
       srcNotation: notation,
       srcNotationMode: m,
@@ -118,13 +121,13 @@ export function viewEditor(route) {
     else back({ v: 'song', id: song.id });
   };
 
-  // otočení fotky (jen náhled a následné čtení; původní soubor se nemění)
-  const canvasFor = async (i, max) => rotateCanvas(await imageToCanvas(images[i], max), rots[i]);
-  $('.orig')?.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-rot]');
-    if (!b) return;
-    const i = Number(b.dataset.rot);
-    rots[i] = (rots[i] + 90) % 360;
+  // otočení fotky a náhled (jen náhled a následné čtení; původní soubor se nemění)
+  const useRed = () => $('#f-red')?.checked !== false;
+  const canvasFor = async (i, max) => {
+    const c = rotateCanvas(await imageToCanvas(images[i], max), rots[i]);
+    return useRed() ? removeRedInk(c).canvas : c;
+  };
+  const renderPhoto = async (i) => {
     try {
       const blob = await canvasToBlob(await canvasFor(i, 1400), 'image/jpeg', 0.8);
       if (!live()) return;
@@ -132,8 +135,17 @@ export function viewEditor(route) {
       const old = img.src;
       img.src = URL.createObjectURL(blob);
       if (old.startsWith('blob:') && !urls.includes(old)) URL.revokeObjectURL(old);
-    } catch (err) { toast('Fotku se nepovedlo otočit', 4000); }
+    } catch (err) { toast('Náhled fotky se nepovedl', 4000); }
+  };
+  $('.orig')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rot]');
+    if (!b) return;
+    const i = Number(b.dataset.rot);
+    rots[i] = (rots[i] + 90) % 360;
+    renderPhoto(i);
   });
+  $('#f-red')?.addEventListener('change', () => images.forEach((_, i) => renderPhoto(i)));
+  $('.orig')?.addEventListener('toggle', (e) => { if (e.target.open && useRed() && !e.target.dataset.done) { e.target.dataset.done = '1'; images.forEach((_, i) => renderPhoto(i)); } });
 
   /** Dosadí výsledek čtení: text vždy, název/autora/poznámku jen do prázdných polí. */
   const applyResult = async (r, label) => {
@@ -152,7 +164,7 @@ export function viewEditor(route) {
     try {
       const parts = [];
       for (let i = 0; i < images.length; i++) {
-        const r = await readCanvas(await canvasFor(i, 3200), { notation: S.settings.defaultSrcNotation, settings: S.settings, mode: 'offline', onProgress: (m) => prog.update(m.status || 'Rozpoznávám…', m.progress) });
+        const r = await readCanvas(await canvasFor(i, 3200), { notation: S.settings.defaultSrcNotation, settings: S.settings, mode: 'offline', removeRed: false, onProgress: (m) => prog.update(m.status || 'Rozpoznávám…', m.progress) });
         parts.push(r.text.trim());
       }
       prog.close();
@@ -177,7 +189,7 @@ export function viewEditor(route) {
       const parts = [];
       let meta = { title: '', author: '', note: '' };
       for (let i = 0; i < images.length; i++) {
-        const r = await readCanvas(await canvasFor(i, 2000), { settings: S.settings, mode: 'ai' });
+        const r = await readCanvas(await canvasFor(i, 2000), { settings: S.settings, mode: 'ai', removeRed: false });
         parts.push(r.text.trim());
         meta = { title: meta.title || r.title, author: meta.author || r.author, note: meta.note || r.note };
       }

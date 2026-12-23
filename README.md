@@ -85,7 +85,16 @@ Testy pro vývoj: `node --test tests/*.test.mjs` (ve vývojové kopii, nejsou so
 5. Fotka se do AI odešle jen když ji nahraješ s volbou „Pomocí AI“. Volba „jen přes Wi-Fi“ je ve výchozím stavu zapnutá.
 6. Výsledek vždy zkontroluj, AI se může splést (hlavně u ručního písma).
 
-## Co je nového ve verzi 1.1
+## Co je nového ve verzi 1.1.1
+
+- Sloky s čísly na začátku řádku se vypíšou jako „1. sloka“, „2. sloka“. Sloka, která pokračuje na další osnově, se nerozdělí.
+- AI píše akordy přímo do řádku před slabiku (`[Am]slovo`). Zarovnání je tak přesnější než mezerami.
+- Pomlčky mezi slabikami (Bo-že, věr-ný) se z textu mažou.
+- Červené ruční psaní se před čtením z fotky smaže (offline i AI). V editoru je přepínač a náhled, v Nastavení jde vypnout.
+- Řádky jako `{title: Název}` se přesunou do názvu písničky (a `{artist: …}`, `{capo: …}` do autora a poznámky).
+- ChatGPT dostane vynucený platný JSON, takže se výsledek nerozbije.
+
+## Co přinesla verze 1.1
 
 - Volba ChatGPT / Claude (výchozí ChatGPT), každý má vlastní klíč a model.
 - AI vrací název, autora, poznámku a text; vynechá noty a ruční dopsávky.

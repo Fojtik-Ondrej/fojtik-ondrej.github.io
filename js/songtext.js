@@ -2,7 +2,7 @@
 import { parseChord, parseKey, detectKey, detectKeyScored, transposeChord, formatChord, preferFlats, simplifyChord } from './music.js';
 
 const FILLER = /^(?:[|:/\\\-–—.%*]+|x\d+|\d+x|N\.?C\.?|\|\|:?|:?\|\|)$/i;
-const SECTION_WORDS = /^\s*(sloka|refr[eé]n|předehra|mezihra|dohra|intro|outro|verse|chorus|bridge|solo|předzpěv|přechod|coda|zpěv)\b\s*\d*\s*[:.]?\s*$/i;
+const SECTION_WORDS = /^\s*(?:\d+\s*[.):]?\s*)?(sloka|refr[eé]n|ref|předehra|mezihra|dohra|intro|outro|verse|chorus|bridge|solo|předzpěv|přechod|coda|zpěv)\b\s*\d*\s*[:.]?\s*$/i;
 const SECTION_SHORT = /^\s*(?:R|S|V|C|B)\d?\s*[:.]\s*$|^\s*\d+\s*[.:]\s*$/;
 
 /** Rozebere token jako akord, toleruje závorky. Vrací { chord, pre, core, post } nebo null. */
@@ -56,6 +56,7 @@ function parseInline(line, notation) {
   }
   if (!found) return null;
   text += line.slice(last);
+  if (!text.trim()) return { t: 'chords', chords: chords.map((c) => ({ ...c, col: 0 })) }; // řádek jen s akordy ([Am] [G] [F])
   return { t: 'lyric', text: text.trimEnd(), chords: chords.map((c) => ({ ...c, idx: Math.min(c.idx, text.trimEnd().length) })) };
 }
 

@@ -1,8 +1,9 @@
 // Import písní: TXT / ChordPro, Word (.docx), PDF, fotky (OCR offline nebo AI).
 import { layoutToText } from './layout.js';
 import { guessTitle } from './songtext.js';
-import { AI_PROMPT, parseAiResult, explainAiError, openaiText, filterOpenAiModels } from './aiparse.js';
+import { AI_PROMPT, extractDirectives, parseAiResult, explainAiError, openaiText, filterOpenAiModels } from './aiparse.js';
 import { aiConfig } from './settings.js';
+import { removeRedInk } from './redink.js';
 
 const BASE = new URL('../', import.meta.url).href; // kořen aplikace (funguje i v podsložce na GitHub Pages)
 const abs = (p) => new URL(p, BASE).href;
@@ -105,6 +106,13 @@ export async function terminateOcr() {
 
 export { AI_PROMPT } from './aiparse.js';
 
+const SONG_SCHEMA = {
+  type: 'object',
+  properties: { title: { type: 'string' }, author: { type: 'string' }, note: { type: 'string' }, text: { type: 'string' } },
+  required: ['title', 'author', 'note', 'text'],
+  additionalProperties: false,
+};
+
 export function checkNetwork(settings) {
   if (!settings.aiWifiOnly) return 'ok';
   const c = navigator.connection;
@@ -132,11 +140,11 @@ export function rotateCanvas(canvas, deg) {
 async function toJpeg(src) {
   if (!(src instanceof HTMLCanvasElement)) return src;
   const small = document.createElement('canvas');
-  const sc = Math.min(1, 2000 / Math.max(src.width, src.height));
+  const sc = Math.min(1, 2400 / Math.max(src.width, src.height));
   small.width = Math.round(src.width * sc);
   small.height = Math.round(src.height * sc);
   small.getContext('2d').drawImage(src, 0, 0, small.width, small.height);
-  return canvasToBlob(small, 'image/jpeg', 0.85);
+  return canvasToBlob(small, 'image/jpeg', 0.88);
 }
 
 async function readError(res, provider) {
@@ -188,13 +196,19 @@ export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
   } else {
     const content = [{ type: 'text', text: AI_PROMPT }];
     for (const d of datas) content.push({ type: 'image_url', image_url: { url: `data:${d.type};base64,${d.data}`, detail: 'high' } });
-    const res = await netFetch('https://api.openai.com/v1/chat/completions', {
+    const call = (extra) => netFetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       signal,
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
       // modely s úvahou počítají „přemýšlení“ do limitu, proto velkorysý limit
-      body: JSON.stringify({ model, max_completion_tokens: 16000, messages: [{ role: 'user', content }] }),
+      body: JSON.stringify({ model, max_completion_tokens: 16000, messages: [{ role: 'user', content }], ...extra }),
     }, provider);
+    // nejdřív zkusíme vynutit platný JSON; když model schéma neumí, pošleme totéž bez něj
+    let res = await call({ response_format: { type: 'json_schema', json_schema: { name: 'song', strict: true, schema: SONG_SCHEMA } } });
+    if (res.status === 400) {
+      const msg = await res.clone().json().then((j) => j.error?.message || '').catch(() => '');
+      if (/response_format|json_schema|structured/i.test(msg)) res = await call({});
+    }
     if (!res.ok) throw await readError(res, provider);
     raw = openaiText(await res.json());
   }
@@ -282,7 +296,8 @@ export async function readDocx(file) {
 // ---------- společné ----------
 
 /** Přečte jeden obrázek (canvas): offline OCR, nebo AI (podle nastavení, případně vynuceně přes `mode`). */
-export async function readCanvas(canvas, { notation = 'cz', onProgress, settings = {}, mode } = {}) {
+export async function readCanvas(canvas, { notation = 'cz', onProgress, settings = {}, mode, removeRed } = {}) {
+  if (removeRed ?? settings.removeRed ?? true) canvas = removeRedInk(canvas).canvas;
   if ((mode || settings.ocrMode) === 'ai') {
     const net = checkNetwork(settings);
     if (net === 'blocked') throw new Error('AI je povolená jen přes Wi-Fi a telefon teď Wi-Fi nepoužívá.');
@@ -331,6 +346,9 @@ export async function importFile(file, { notation = 'cz', onProgress, settings =
   } else {
     throw new Error('Tento typ souboru neumím otevřít: ' + (name || type));
   }
-  const title = meta?.title || guessTitle(text) || name.replace(/\.[^.]+$/, '');
-  return { text, title, artist: meta?.author || '', note: meta?.note || '', via, warnings };
+  // řádky typu {title: Název} (ChordPro, někdy je napíše i AI) patří do polí, ne do textu
+  const dir = extractDirectives(text);
+  text = dir.text;
+  const title = meta?.title || dir.title || guessTitle(text) || name.replace(/\.[^.]+$/, '');
+  return { text, title, artist: meta?.author || dir.author || '', note: meta?.note || dir.note || '', via, warnings };
 }

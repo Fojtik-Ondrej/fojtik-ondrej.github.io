@@ -21,6 +21,7 @@ export const DEFAULTS = {
   anthropicKey: '',
   anthropicModel: 'claude-sonnet-5-5',
   aiWifiOnly: true,
+  removeRed: true, // před čtením přebarvit červené ruční psaní na barvu papíru
   sort: 'title', // title | newest | opened
 };
 
