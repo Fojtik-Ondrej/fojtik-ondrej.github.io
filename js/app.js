@@ -8,6 +8,7 @@ import { viewLibrary } from './library.js';
 import { viewSong } from './songview.js';
 import { viewEditor } from './editor.js';
 import { viewSettings } from './settingsview.js';
+import { restoreJob } from './songbookrun.js';
 
 const views = { library: viewLibrary, song: viewSong, edit: viewEditor, settings: viewSettings };
 
@@ -33,6 +34,7 @@ async function boot() {
   S.route = { ...st };
   history.replaceState(S.route, '');
   S.render(S.route);
+  restoreJob().catch((e) => console.warn('Obnova čtení zpěvníku se nepovedla', e));
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker se nezaregistroval', e));

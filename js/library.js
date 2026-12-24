@@ -248,6 +248,9 @@ function songRow(song, { showPath = false, words = null } = {}) {
     <button class="icon-btn" data-more aria-label="Další možnosti">${icon('more')}</button></div>`;
 }
 
+// čtení zpěvníku na pozadí ukládá písně za běhu: seznam se obnoví, ať je vidět, co přibylo
+window.addEventListener('songs-changed', () => { if (S.route?.v === 'library') updateList(); });
+
 function updateList() {
   const root = $('#list');
   if (!root) return;
@@ -345,8 +348,8 @@ export function viewLibrary(route) {
     if (empty) {
       const a = empty.dataset.empty;
       if (a === 'photo') pickFiles({ accept: 'image/*', capture: true }, currentFolder);
-      else if (a === 'book') openSongbookImport(folderId);
-    else if (a === 'file') pickFiles({ accept: '.pdf,.docx,.txt,.cho,.chordpro,.crd,.md,image/*,application/pdf' }, currentFolder);
+      else if (a === 'book') openSongbookImport(currentFolder);
+      else if (a === 'file') pickFiles({ accept: '.pdf,.docx,.txt,.cho,.chordpro,.crd,.md,image/*,application/pdf' }, currentFolder);
       else { S.draft = { title: '', text: '', folderId: currentFolder, files: [], via: 'manual', warnings: [] }; go({ v: 'edit', id: 'new' }); }
       return;
     }

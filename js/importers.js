@@ -283,8 +283,9 @@ async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 's
     const cfg = list[i];
     const last = i === list.length - 1;
     try {
-      // když je k dispozici záloha, kvůli limitu se nečeká, rovnou se přepne
-      const out = await withRetry(() => callProvider(cfg, datas, { prompt, schema, schemaName, signal }), { signal, tries: last ? 4 : 2, rateRetry: last });
+      // přetížení služby (5xx) a výpadek sítě se zkouší znovu i u hlavní AI, ať se kvůli chvilkové chybě zbytečně nepřepíná;
+      // kvůli limitu (429) se při dostupné záloze nečeká, rovnou se přepne
+      const out = await withRetry(() => callProvider(cfg, datas, { prompt, schema, schemaName, signal }), { signal, tries: 4, rateRetry: last });
       aiUsage[cfg.provider] = (aiUsage[cfg.provider] || 0) + 1;
       return out;
     } catch (e) {
@@ -387,7 +388,8 @@ export async function openPdfDoc(file) {
       const ctx = c.getContext('2d', { willReadFrequently: true });
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, c.width, c.height);
-      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      // intent „print“ kreslí bez requestAnimationFrame, který prohlížeč v pozadí zastavuje: čtení zpěvníku tak běží i mimo obrazovku
+      await page.render({ canvasContext: ctx, viewport: vp, intent: 'print' }).promise;
       page.cleanup();
       return c;
     },

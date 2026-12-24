@@ -1,6 +1,6 @@
 // Úložiště v telefonu (IndexedDB). Když by nebylo dostupné (např. anonymní okno), běží jen v paměti.
 const DB_NAME = 'zpevnik';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // 2: přibyl obchod `files` (rozečtené PDF zpěvníku, aby šlo pokračovat po přerušení)
 
 let dbp = null;
 let memory = null; // záložní úložiště
@@ -14,11 +14,12 @@ function open() {
         const db = req.result;
         if (!db.objectStoreNames.contains('songs')) db.createObjectStore('songs', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('folders')) db.createObjectStore('folders', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('files')) db.createObjectStore('files', { keyPath: 'id' });
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     }).catch(() => {
-      memory = { songs: new Map(), folders: new Map() };
+      memory = { songs: new Map(), folders: new Map(), files: new Map() };
       return null;
     });
   }
@@ -49,6 +50,11 @@ async function put(name, raw) {
   await wrap(s.put(obj));
   return obj;
 }
+async function get(name, id) {
+  const s = await store(name);
+  if (!s) return memory[name].get(id) || null;
+  return (await wrap(s.get(id))) || null;
+}
 async function del(name, id) {
   const s = await store(name, 'readwrite');
   if (!s) { memory[name].delete(id); return; }
@@ -69,6 +75,11 @@ export const db = {
   deleteSong: (id) => del('songs', id),
   saveFolder: (f) => put('folders', f),
   deleteFolder: (id) => del('folders', id),
+  // rozečtené PDF zpěvníku: { id, file } (File se do IndexedDB ukládá i s názvem)
+  saveFile: (id, file) => put('files', { id, file }),
+  file: async (id) => (await get('files', id))?.file || null,
+  deleteFile: (id) => del('files', id),
+  fileIds: async () => (await getAll('files')).map((f) => f.id),
 
   async exportAll() {
     return { app: 'zpevnik', version: 1, exported: new Date().toISOString(), songs: await getAll('songs'), folders: await getAll('folders') };
@@ -80,7 +91,7 @@ export const db = {
     for (const s of data.songs) await put('songs', s);
     return { songs: data.songs.length, folders: (data.folders || []).length };
   },
-  async wipe() { await clear('songs'); await clear('folders'); },
+  async wipe() { await clear('songs'); await clear('folders'); await clear('files'); },
 };
 
 export async function requestPersistence() {

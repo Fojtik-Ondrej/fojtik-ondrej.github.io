@@ -96,7 +96,23 @@ Testy pro vývoj: `node --test tests/*.test.mjs` (ve vývojové kopii, nejsou so
 6. Co si AI není jistá (chybí název nebo akordy, nečitelné místo, podezřelé číslo), má v seznamu značku ⚠. Zapni filtr „Ke kontrole“, v písničce je důvod a tlačítko „V pořádku“.
 7. Nepovedené strany (výpadek sítě a podobně) uvidíš v souhrnu s tlačítkem „Zkusit nepovedené“. Souhrn také napíše, které písně z obsahu se nenašly.
 
-Čtení stojí z tvého API kreditu jedno volání na stranu. Při čtení nech telefon zapnutý a aplikaci otevřenou.
+Čtení stojí z tvého API kreditu jedno volání na stranu.
+
+### Čtení na pozadí
+
+- Čtení zpěvníku neblokuje aplikaci. Nahoře je lišta „Čtu zpěvník: 23 z 127 stran (18 %)“ s křížkem pro zrušení (zeptá se, jestli opravdu; už uložené písně zůstanou). Mezitím můžeš aplikaci normálně používat, písně se objevují v seznamu.
+- Najednou běží jen jedno čtení zpěvníku.
+- Po dokončení nebo zastavení se lišta změní (tlačítko **Souhrn**) a, pokud jsi povolil oznámení a aplikace není na obrazovce, přijde oznámení.
+- Čtení běží, dokud je aplikace spuštěná, i když přepneš do jiné aplikace. Android ale může Chrome po delší době v pozadí uspat nebo vypnout. Rozečtená PDF a průběh se proto ukládají do telefonu: když se čtení přeruší, lišta při dalším otevření nabídne **Pokračovat** od místa, kde skončilo, bez nového výběru souboru.
+- Záruku „poběží celou noc se zhasnutým displejem“ webová aplikace dát nemůže. Nejjistější je nechat telefon na Wi-Fi, zapnutý a aplikaci otevřenou.
+
+## Co je nového ve verzi 1.4
+
+- Čtení zpěvníku běží na pozadí: lišta nahoře s procenty a křížkem, aplikace jde mezitím používat, po dokončení oznámení, po přerušení nabídka pokračování (viz „Čtení na pozadí“).
+- Gemini se kvůli chvilkovému přetížení (chyba 503) už hned nevzdává: zkusí to několikrát znovu a až potom se přepne na jinou AI.
+- U každého klíče je vidět, jestli je vyplněný. AI bez klíče se nepoužije ani jako záloha. Pole s klíči už Chrome nenabízí jako hesla.
+- Databáze v telefonu má novou verzi (kvůli uloženému rozečtenému PDF). Písničky zůstávají.
+- Oprava: seznam písní se při čtení na pozadí obnovuje; úpravy písně, které uděláš během čtení, se už nepřepíšou doplněním názvu na konci.
 
 ## Co je nového ve verzi 1.3
 

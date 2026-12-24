@@ -221,7 +221,7 @@ export function explainAiError(provider, status, message = '') {
     const where = provider === 'openai' ? ' U ChatGPT zkontroluj na platform.openai.com kredit a limity.' : provider === 'gemini' ? ' U Gemini zkontroluj limity v Google AI Studiu (aistudio.google.com).' : '';
     return `${name}: vyčerpaný limit nebo kredit${w ? `, znovu to půjde asi za ${formatWait(w)}` : ''}.${where}${short ? ` (${short})` : ''}`;
   }
-  if (status >= 500) return `${name}: služba má právě potíže (${status}). Zkus to za chvíli.`;
+  if (status >= 500) return `${name}: služba má právě potíže (${status}).${provider === 'gemini' && status === 503 ? ' Model je přetížený. Zkus to za chvíli, nebo v Nastavení vyber jiný model (Načíst seznam modelů).' : ' Zkus to za chvíli.'}`;
   return `${name}: ${short || 'chyba ' + status}`;
 }
 

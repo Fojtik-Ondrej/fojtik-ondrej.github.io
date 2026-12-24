@@ -1,14 +1,14 @@
 // Service worker: aplikace funguje i bez internetu.
 // - soubory aplikace: nejdřív síť (ať je vidět nová verze), při výpadku mezipaměť
 // - knihovny (vendor/): z mezipaměti, stáhnou se jednou
-const VERSION = 'v1.3.0';
+const VERSION = 'v1.4.0';
 const SHELL = `zpevnik-shell-${VERSION}`;
 const VENDOR = 'zpevnik-vendor-v1';
 
 const PRECACHE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/state.js', 'js/ui.js', 'js/db.js', 'js/settings.js', 'js/render.js', 'js/library.js',
-  'js/songview.js', 'js/editor.js', 'js/settingsview.js', 'js/importers.js', 'js/layout.js', 'js/songtext.js', 'js/aiparse.js', 'js/redink.js', 'js/songbook.js', 'js/songbookrun.js',
+  'js/songview.js', 'js/editor.js', 'js/settingsview.js', 'js/importers.js', 'js/layout.js', 'js/songtext.js', 'js/aiparse.js', 'js/redink.js', 'js/songbook.js', 'js/songbookrun.js', 'js/jobs.js',
   'js/music.js', 'js/shapes.js', 'js/plan.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'vendor/mammoth/mammoth.browser.min.js',
@@ -27,6 +27,17 @@ self.addEventListener('activate', (event) => {
 });
 
 const timeout = (ms) => new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms));
+
+// klepnutí na oznámení („zpěvník je přečtený“) vrátí uživatele do aplikace
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      const c = list.find((x) => 'focus' in x);
+      return c ? c.focus() : self.clients.openWindow('./');
+    })
+  );
+});
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
