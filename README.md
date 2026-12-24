@@ -76,12 +76,13 @@ Adresu aplikace zadej na [pwabuilder.com](https://www.pwabuilder.com), vytvoří
 Testy pro vývoj: `node --test tests/*.test.mjs` (ve vývojové kopii, nejsou součástí tohoto balíčku).
 
 
-## AI (ChatGPT nebo Claude)
+## AI (ChatGPT, Gemini nebo Claude)
 
-1. V Nastavení → Rozpoznávání textu z fotek zvol „Pomocí AI“ a vyber, která AI se má použít (výchozí je ChatGPT).
-2. **ChatGPT**: klíč vytvoř na platform.openai.com v sekci API keys. Předplatné ChatGPT Plus na API neplatí, API se platí zvlášť předplaceným kreditem. **Claude**: klíč z console.anthropic.com.
-3. Klíč vlož do aplikace. Zůstává jen v tvém telefonu a posílá se jen na api.openai.com, resp. api.anthropic.com.
-4. U ChatGPT klepni na „Načíst seznam modelů“: ověří se, že klíč funguje, a vybereš model, který tvůj účet má. Pokud AI hlásí „model neexistuje“, vyber jiný.
+1. V Nastavení → Rozpoznávání textu z fotek zvol „Pomocí AI“ a vyber hlavní AI (výchozí je ChatGPT).
+2. **ChatGPT**: klíč vytvoř na platform.openai.com v sekci API keys. Předplatné ChatGPT Plus na API neplatí, API se platí zvlášť předplaceným kreditem. **Gemini**: klíč zdarma na aistudio.google.com (Get API key), má bezplatnou úroveň s limity. **Claude**: klíč z console.anthropic.com.
+3. Klíče můžeš vložit všechny najednou. Zůstávají jen v tvém telefonu a posílají se jen na api.openai.com, generativelanguage.googleapis.com, resp. api.anthropic.com.
+4. **Automatické přepnutí** (zapnuté ve výchozím stavu): když hlavní AI hlásí vyčerpaný limit nebo kredit (nebo nejde klíč, model či služba), aplikace sama zkusí další AI s vloženým klíčem, v pořadí Gemini, ChatGPT, Claude. Vyčerpanou AI pak chvíli přeskakuje, aby neztrácela čas. Při importu zpěvníku se v souhrnu ukáže, kolik stran četla která AI.
+5. U ChatGPT a Gemini klepni na „Načíst seznam modelů“: ověří se, že klíč funguje, a vybereš model, který tvůj účet má. Pokud AI hlásí „model neexistuje“, vyber jiný.
 5. Fotka se do AI odešle jen když ji nahraješ s volbou „Pomocí AI“. Volba „jen přes Wi-Fi“ je ve výchozím stavu zapnutá.
 6. Výsledek vždy zkontroluj, AI se může splést (hlavně u ručního písma).
 
@@ -96,6 +97,12 @@ Testy pro vývoj: `node --test tests/*.test.mjs` (ve vývojové kopii, nejsou so
 7. Nepovedené strany (výpadek sítě a podobně) uvidíš v souhrnu s tlačítkem „Zkusit nepovedené“. Souhrn také napíše, které písně z obsahu se nenašly.
 
 Čtení stojí z tvého API kreditu jedno volání na stranu. Při čtení nech telefon zapnutý a aplikaci otevřenou.
+
+## Co je nového ve verzi 1.3
+
+- Třetí AI: Gemini od Googlu (má bezplatnou úroveň).
+- Všechny klíče se dají mít uložené najednou. Když hlavní AI dojdou tokeny nebo kredit, čtení pokračuje přes další, i uprostřed importu zpěvníku.
+- Čekání v hlášce o limitu se přepočítá na hodiny a minuty a na dlouhé čekání se zbytečně nečeká.
 
 ## Co je nového ve verzi 1.2
 

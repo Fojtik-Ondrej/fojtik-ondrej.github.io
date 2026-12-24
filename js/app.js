@@ -3,6 +3,7 @@ import { S, loadData, onPopState } from './state.js';
 import { applyTheme } from './settings.js';
 import { isPersistent, requestPersistence } from './db.js';
 import { toast } from './ui.js';
+import { providerLabel } from './aiparse.js';
 import { viewLibrary } from './library.js';
 import { viewSong } from './songview.js';
 import { viewEditor } from './editor.js';
@@ -24,6 +25,7 @@ async function boot() {
   requestPersistence();
   window.addEventListener('popstate', onPopState);
   window.addEventListener('error', (e) => console.error(e.error || e.message));
+  window.addEventListener('ai-switch', (e) => toast(`${providerLabel(e.detail.from)} teď nejde (limit, kredit nebo chyba), čtu dál přes ${providerLabel(e.detail.to)}.`, 6000));
   window.addEventListener('unhandledrejection', (e) => { console.error(e.reason); toast('Něco se nepovedlo: ' + (e.reason?.message || e.reason), 5000); });
 
   let st = history.state;

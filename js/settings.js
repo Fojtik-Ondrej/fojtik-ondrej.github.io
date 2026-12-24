@@ -15,11 +15,14 @@ export const DEFAULTS = {
   simplifyTranspose: false,
   simplifyLevel: 1, // 1 = ponechat 7 a m7, 2 = jen základní akordy
   ocrMode: 'offline', // offline | ai
-  aiProvider: 'openai', // openai (ChatGPT) | anthropic (Claude)
+  aiProvider: 'openai', // hlavní AI: openai (ChatGPT) | anthropic (Claude) | gemini (Google)
+  aiFallback: true, // při vyčerpaném limitu přepnout na další AI, která má vložený klíč
   openaiKey: '',
   openaiModel: 'gpt-6.2-sol',
   anthropicKey: '',
   anthropicModel: 'claude-sonnet-5-5',
+  geminiKey: '',
+  geminiModel: 'gemini-3.8-flash',
   aiWifiOnly: true,
   bookConcurrency: 3, // kolik stran zpěvníku se čte souběžně
   removeRed: true, // před čtením přebarvit červené ruční psaní na barvu papíru
@@ -48,11 +51,37 @@ export function saveSettings(patch) {
   return cache;
 }
 
-/** Klíč a model aktuálně zvoleného poskytovatele AI. */
+export const PROVIDER_NAMES = { openai: 'ChatGPT', anthropic: 'Claude', gemini: 'Gemini' };
+// v tomhle pořadí se zkouší záložní AI (nejdřív Gemini, protože má bezplatnou úroveň)
+const FALLBACK_ORDER = ['gemini', 'openai', 'anthropic'];
+
+/** Klíč a model zadaného poskytovatele AI. */
+export function aiConfigFor(provider, s = loadSettings()) {
+  if (provider === 'anthropic') return { provider, key: s.anthropicKey || '', model: s.anthropicModel };
+  if (provider === 'gemini') return { provider, key: s.geminiKey || '', model: s.geminiModel };
+  return { provider: 'openai', key: s.openaiKey || '', model: s.openaiModel };
+}
+
+/** Klíč a model hlavního (zvoleného) poskytovatele AI. */
 export function aiConfig(s = loadSettings()) {
-  return s.aiProvider === 'anthropic'
-    ? { provider: 'anthropic', key: s.anthropicKey, model: s.anthropicModel }
-    : { provider: 'openai', key: s.openaiKey, model: s.openaiModel };
+  return aiConfigFor(PROVIDER_NAMES[s.aiProvider] ? s.aiProvider : 'openai', s);
+}
+
+/**
+ * Poskytovatelé, kterým se smí fotka poslat, v pořadí použití: hlavní AI a pak (když je záloha zapnutá)
+ * ostatní, které mají vložený klíč. Hlavní AI bez klíče se přeskočí.
+ */
+export function aiChain(s = loadSettings()) {
+  const main = aiConfig(s);
+  const list = main.key ? [main] : [];
+  if (s.aiFallback !== false) {
+    for (const p of FALLBACK_ORDER) {
+      if (p === main.provider) continue;
+      const c = aiConfigFor(p, s);
+      if (c.key) list.push(c);
+    }
+  }
+  return list;
 }
 
 export function applyTheme(settings = loadSettings()) {

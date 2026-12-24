@@ -6,7 +6,8 @@ import { esc, renderSongHTML } from './render.js';
 import { parseSong, guessNotation, guessTitle, makeChordFormatter, songKey } from './songtext.js';
 import { parseKey, keyToString } from './music.js';
 import { imageToCanvas, checkNetwork, rotateCanvas, readCanvas, canvasToBlob } from './importers.js';
-import { aiConfig } from './settings.js';
+import { aiConfig, aiChain } from './settings.js';
+import { providerLabel } from './aiparse.js';
 import { removeRedInk } from './redink.js';
 import { extractDirectives } from './aiparse.js';
 
@@ -51,7 +52,7 @@ export function viewEditor(route) {
       <div id="pane-text">
         <textarea id="f-text" class="mono" wrap="off" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" aria-label="Text písničky s akordy"></textarea>
         <p class="hint">Akordy piš buď přímo do textu před slabiku ([Am]ahoj), nebo na samostatný řádek nad text a zarovnej je mezerami.</p>
-        ${images.length ? `<div class="btnrow"><button class="btn" id="b-ocr">Přečíst znovu offline</button><button class="btn" id="b-ai">✨ Přečíst znovu pomocí AI (${aiConfig(S.settings).provider === 'anthropic' ? 'Claude' : 'ChatGPT'})</button></div>` : ''}
+        ${images.length ? `<div class="btnrow"><button class="btn" id="b-ocr">Přečíst znovu offline</button><button class="btn" id="b-ai">✨ Přečíst znovu pomocí AI (${providerLabel(aiConfig(S.settings).provider)})</button></div>` : ''}
       </div>
       <div id="pane-preview" hidden><div class="scroll-preview songtext" id="preview" style="--fs:${S.settings.fontSize}px"></div></div>
     </div>
@@ -182,8 +183,8 @@ export function viewEditor(route) {
 
   $('#b-ai')?.addEventListener('click', async () => {
     const cfg = aiConfig(S.settings);
-    const who = cfg.provider === 'anthropic' ? 'Claude' : 'ChatGPT';
-    if (!cfg.key) { toast(`Nejdřív vlož API klíč k ${who} v Nastavení → Rozpoznávání textu z fotek.`, 5500); return; }
+    const who = providerLabel((aiChain(S.settings)[0] || cfg).provider);
+    if (!aiChain(S.settings).length) { toast(`Nejdřív vlož API klíč k ${who} v Nastavení → Rozpoznávání textu z fotek.`, 5500); return; }
     const net = checkNetwork(S.settings);
     if (net === 'blocked') { toast('AI je povolená jen přes Wi-Fi a telefon teď Wi-Fi nepoužívá.', 5000); return; }
     if (net === 'unknown' && !(await confirmDialog('Nedokážu ověřit, jestli jsi na Wi-Fi. Pokračovat a poslat fotku do AI?', { ok: 'Pokračovat' }))) return;

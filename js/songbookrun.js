@@ -3,9 +3,10 @@ import { S, go, folderById, folderPathName } from './state.js';
 import { db, uid } from './db.js';
 import { $, toast, openSheet, closeSheet, confirmDialog, progressOverlay, selectFolderOptions } from './ui.js';
 import { esc } from './render.js';
-import { openPdfDoc, aiReadBookPage, checkNetwork } from './importers.js';
+import { openPdfDoc, aiReadBookPage, checkNetwork, aiUsage, resetAiUsage } from './importers.js';
 import { removeRedInk } from './redink.js';
-import { aiConfig } from './settings.js';
+import { aiConfig, aiChain } from './settings.js';
+import { providerLabel } from './aiparse.js';
 import { BookMerger, parsePageSpec } from './songbook.js';
 import { guessNotation, guessTitle } from './songtext.js';
 
@@ -22,6 +23,8 @@ function saveProgress(id, data) {
     localStorage.setItem(PKEY, JSON.stringify(all));
   } catch { /* bez úložiště to jen nepůjde navázat */ }
 }
+
+const usageText = () => Object.entries(aiUsage).map(([p, n]) => `${providerLabel(p)} ${n}`).join(', ');
 
 const pageList = (pages) => {
   // [1,2,3,7,9,10] -> "1–3, 7, 9–10"
@@ -48,8 +51,10 @@ export function openSongbookImport(folderId) {
 }
 
 async function dialog(file, folderId) {
-  const cfg = aiConfig(S.settings);
-  const who = cfg.provider === 'anthropic' ? 'Claude' : 'ChatGPT';
+  const chain = aiChain(S.settings);
+  const cfg = chain[0] || aiConfig(S.settings);
+  const who = providerLabel(cfg.provider);
+  const backup = chain.slice(1).map((c) => providerLabel(c.provider));
   let pdf;
   try {
     pdf = await openPdfDoc(file);
@@ -63,12 +68,12 @@ async function dialog(file, folderId) {
   const resumeFrom = prev.lastDone && prev.lastDone < pdf.numPages ? prev.lastDone + 1 : 0;
   const w = openSheet(`<h2>Zpěvník z PDF</h2>
     <p class="muted"><b>${esc(file.name || 'zpěvník.pdf')}</b> · ${pdf.numPages} stran</p>
-    ${cfg.key ? '' : `<div class="banner warn">Chybí API klíč k ${who}. Vlož ho v Nastavení → Rozpoznávání textu z fotek.</div>`}
+    ${chain.length ? '' : `<div class="banner warn">Chybí API klíč k ${who}. Vlož ho v Nastavení → Rozpoznávání textu z fotek.</div>`}
     <label class="lbl">Uložit do složky<select class="field" id="bk-folder"><option value="__new">Nová složka „${esc(baseName)}“</option>${selectFolderOptions(prev.folderId && folderById(prev.folderId) ? prev.folderId : folderId || null)}</select></label>
     <label class="lbl">Které strany číst<input class="field" id="bk-pages" type="text" value="${resumeFrom ? `${resumeFrom}-${pdf.numPages}` : `1-${pdf.numPages}`}" inputmode="text" autocomplete="off" placeholder="např. 1-30 nebo 5, 9, 12-20"></label>
     ${resumeFrom ? `<p class="hint">Minule import skončil na straně ${prev.lastDone}. Navrhuju pokračovat od strany ${resumeFrom}. Už uložené písně se nezdvojí.</p>` : ''}
-    <p class="hint">Každá strana se pošle ${who} jako obrázek a platí se z tvého API kreditu. Doporučuju nejdřív vyzkoušet pár stran (třeba <b>1-6</b>), zkontrolovat výsledek a teprve potom pustit zbytek. Při čtení nech telefon zapnutý a aplikaci otevřenou.</p>
-    <div class="sheet-actions"><button class="btn" data-a="no">Zrušit</button><button class="btn primary" data-a="go" ${cfg.key ? '' : 'disabled'}>Spustit čtení</button></div>`, { onClose: () => { if (!started) pdf.destroy(); } });
+    <p class="hint">Každá strana se pošle ${who} jako obrázek a platí se z tvého API kreditu.${backup.length ? ` Když ${who} dojde limit nebo kredit, čtení se samo přepne na: ${backup.join(', ')}.` : ''} Doporučuju nejdřív vyzkoušet pár stran (třeba <b>1-6</b>), zkontrolovat výsledek a teprve potom pustit zbytek. Při čtení nech telefon zapnutý a aplikaci otevřenou.</p>
+    <div class="sheet-actions"><button class="btn" data-a="no">Zrušit</button><button class="btn primary" data-a="go" ${chain.length ? '' : 'disabled'}>Spustit čtení</button></div>`, { onClose: () => { if (!started) pdf.destroy(); } });
   let started = false;
   w.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-a]');
@@ -94,7 +99,7 @@ async function dialog(file, folderId) {
   });
 }
 
-const FATAL = (e) => [401, 403, 404].includes(e?.status) || /Chybí API klíč/.test(e?.message || '');
+const FATAL = (e) => [401, 402, 403, 404].includes(e?.status) || e?.quota === true || /Chybí API klíč/.test(e?.message || '');
 
 async function runBook({ file, pdf, pages, folderId }) {
   const id = bookId(file);
@@ -115,6 +120,7 @@ async function runBook({ file, pdf, pages, folderId }) {
   let failStreak = 0;
   const t0 = Date.now();
   const settings = S.settings;
+  resetAiUsage();
 
   const commit = async (list) => {
     for (const s of list) {
@@ -141,7 +147,7 @@ async function runBook({ file, pdf, pages, folderId }) {
     const done = nextCommit;
     const el = (Date.now() - t0) / 1000;
     const left = done >= 2 ? Math.round(((el / done) * (pages.length - done)) / 60) : null;
-    prog.update(`Strana ${pages[Math.min(done, pages.length - 1)]} (${done} z ${pages.length}) · uloženo písní: ${saved.length}${left !== null && left >= 1 ? ` · zbývá asi ${left} min` : ''}`, done / pages.length);
+    prog.update(`Strana ${pages[Math.min(done, pages.length - 1)]} (${done} z ${pages.length}) · uloženo písní: ${saved.length}${left !== null && left >= 1 ? ` · zbývá asi ${left} min` : ''}${Object.keys(aiUsage).length > 1 ? ` · ${usageText()}` : ''}`, done / pages.length);
   };
 
   let chain = Promise.resolve();
@@ -213,6 +219,7 @@ function summary({ file, pages, saved, skipped, merger, ctrl, crash, folderId, n
   const lastDone = nextCommit ? pages[nextCommit - 1] : 0;
   const lines = [];
   lines.push(`<p><b>Uloženo písní: ${saved.length}</b>${folderId ? ` do složky „${esc(folderById(folderId)?.name || '')}“` : ''}.${skipped ? ` Přeskočeno už uložených: ${skipped}.` : ''}</p>`);
+  if (Object.keys(aiUsage).length > 1) lines.push(`<p>Čteno přes: ${esc(usageText())} (stran).</p>`);
   if (review) lines.push(`<p>⚠ Ke kontrole: <b>${review}</b>. V seznamu mají značku a v písničce důvod. Zapni filtr „Ke kontrole“.</p>`);
   if (failed.length) lines.push(`<p>Nepovedené strany: <b>${pageList(failed)}</b>. Zkus je přečíst znovu.</p>`);
   if (missing.length) lines.push(`<p>V obsahu jsou, ale nenašly se: <b>${pageList(missing.map(Number))}</b></p>`);

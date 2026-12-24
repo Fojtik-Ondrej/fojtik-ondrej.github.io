@@ -2,8 +2,8 @@
 import { layoutToText } from './layout.js';
 import { guessTitle } from './songtext.js';
 import { BOOK_PROMPT, BOOK_SCHEMA, parseBookPage } from './songbook.js';
-import { AI_PROMPT, extractDirectives, parseAiResult, explainAiError, openaiText, filterOpenAiModels } from './aiparse.js';
-import { aiConfig } from './settings.js';
+import { AI_PROMPT, extractDirectives, parseAiResult, explainAiError, openaiText, geminiText, filterOpenAiModels, filterGeminiModels, retryWaitSeconds, isQuotaMessage, providerLabel } from './aiparse.js';
+import { aiConfig, aiChain } from './settings.js';
 import { removeRedInk } from './redink.js';
 
 const BASE = new URL('../', import.meta.url).href; // kořen aplikace (funguje i v podsložce na GitHub Pages)
@@ -103,7 +103,7 @@ export async function terminateOcr() {
   }
 }
 
-// ---------- AI (ChatGPT / Claude, vlastní API klíč) ----------
+// ---------- AI (ChatGPT / Gemini / Claude, vlastní API klíč) ----------
 
 export { AI_PROMPT } from './aiparse.js';
 
@@ -150,10 +150,24 @@ async function toJpeg(src, maxSide = 2400) {
 
 async function readError(res, provider) {
   let msg = '';
-  try { msg = (await res.json()).error?.message || ''; } catch { /* nic */ }
-  const e = new Error(explainAiError(provider, res.status, msg));
-  e.status = res.status;
-  e.retryable = res.status === 429 || res.status >= 500;
+  let delay = null;
+  try {
+    const j = await res.json();
+    msg = j.error?.message || '';
+    const ri = (j.error?.details || []).find((d) => /RetryInfo/.test(d['@type'] || ''));
+    if (ri?.retryDelay) delay = parseFloat(ri.retryDelay);
+  } catch { /* nic */ }
+  let status = res.status;
+  // Gemini hlásí špatný klíč jako 400, Claude vyčerpaný kredit taky jako 400
+  if (status === 400 && provider === 'gemini' && /api key/i.test(msg)) status = 401;
+  if (status === 400 && provider === 'anthropic' && /credit balance|billing/i.test(msg)) status = 402;
+  const e = new Error(explainAiError(provider, status, msg));
+  e.status = status;
+  e.provider = provider;
+  e.wait = retryWaitSeconds(msg) ?? (isFinite(delay) ? delay : null);
+  e.quota = status === 402 || (status === 429 && (isQuotaMessage(msg) || (e.wait ?? 0) > 120));
+  // krátké čekání má smysl zopakovat; vyčerpaný kredit nebo čekání na hodiny ne
+  e.retryable = (status === 429 && !e.quota) || status >= 500;
   return e;
 }
 
@@ -162,22 +176,17 @@ async function netFetch(url, init, provider) {
     return await fetch(url, init);
   } catch (e) {
     if (e?.name === 'AbortError') throw e;
-    const name = provider === 'anthropic' ? 'Claude' : 'ChatGPT';
-    const err = new Error(`${name}: spojení se nepovedlo. Zkontroluj internet. Kdyby byl internet v pořádku, služba možná nepovoluje volání přímo z prohlížeče.`);
+    const err = new Error(`${providerLabel(provider)}: spojení se nepovedlo. Zkontroluj internet. Kdyby byl internet v pořádku, služba možná nepovoluje volání přímo z prohlížeče.`);
     err.retryable = true;
+    err.provider = provider;
     throw err;
   }
 }
 
-/** Pošle obrázky AI (podle nastavení ChatGPT nebo Claude) a vrátí surový text odpovědi. */
-async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 'song', signal, maxSide = 2400 } = {}) {
-  const { provider, key, model } = aiConfig(settings);
-  if (!key) throw new Error(`Chybí API klíč ${provider === 'anthropic' ? 'ke Claude' : 'k ChatGPT'} (Nastavení → Rozpoznávání textu z fotek).`);
-  const datas = [];
-  for (const src of canvasOrBlobs) {
-    const b = await toJpeg(src, maxSide);
-    datas.push({ type: b.type || 'image/jpeg', data: await blobToBase64(b) });
-  }
+const GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
+
+/** Jedno volání jednoho poskytovatele. `datas` jsou už zmenšené JPEG v base64. */
+async function callProvider({ provider, key, model }, datas, { prompt, schema, schemaName, signal }) {
   if (provider === 'anthropic') {
     const content = datas.map((d) => ({ type: 'image', source: { type: 'base64', media_type: d.type, data: d.data } }));
     content.push({ type: 'text', text: prompt });
@@ -195,6 +204,27 @@ async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 's
     if (!res.ok) throw await readError(res, provider);
     const json = await res.json();
     return (json.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  }
+  if (provider === 'gemini') {
+    const parts = [{ text: prompt }, ...datas.map((d) => ({ inline_data: { mime_type: d.type, data: d.data } }))];
+    const url = `${GEMINI}/models/${encodeURIComponent(model)}:generateContent`;
+    const call = (gen) => netFetch(url, {
+      method: 'POST',
+      signal,
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { maxOutputTokens: 32000, ...gen } }),
+    }, provider);
+    // nejdřív JSON podle schématu, když ho model nebere, jen „vrať JSON“, nakonec bez omezení
+    const variants = [{ responseMimeType: 'application/json', responseJsonSchema: schema }, { responseMimeType: 'application/json' }, {}];
+    let res;
+    for (const v of variants) {
+      res = await call(v);
+      if (res.status !== 400) break;
+      const msg = await res.clone().json().then((j) => j.error?.message || '').catch(() => '');
+      if (/api key/i.test(msg)) break;
+    }
+    if (!res.ok) throw await readError(res, provider);
+    return geminiText(await res.json());
   }
   const content = [{ type: 'text', text: prompt }];
   for (const d of datas) content.push({ type: 'image_url', image_url: { url: `data:${d.type};base64,${d.data}`, detail: 'high' } });
@@ -215,14 +245,73 @@ async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 's
   return openaiText(await res.json());
 }
 
-/** Zopakuje volání při přetížení služby nebo výpadku sítě (429, 5xx, spojení). */
-async function withRetry(fn, { tries = 4, signal } = {}) {
+// ---------- přepínání mezi AI, když jedné dojde limit ----------
+
+const cooldown = new Map(); // poskytovatel -> do kdy (ms) ho přeskakovat
+export const aiUsage = {}; // poskytovatel -> kolik volání skončilo úspěchem (od posledního resetu)
+export const resetAiUsage = () => { for (const k of Object.keys(aiUsage)) delete aiUsage[k]; cooldown.clear(); };
+
+/** Dá se po téhle chybě zkusit jiná AI? (limit, kredit, klíč, model, výpadek, zablokovaný výstup; ne offline.) */
+export const canFallback = (e) => !!e && !(e.name === 'AbortError') && (e.fallback === true || [401, 402, 403, 404, 429].includes(e.status) || e.status >= 500);
+
+function coolDownMs(e) {
+  const ms = e.wait != null ? e.wait * 1000 : e.status === 429 ? 10 * 60e3 : e.status >= 500 ? 2 * 60e3 : 30 * 60e3;
+  return Math.min(Math.max(ms, 60e3), 12 * 3600e3);
+}
+
+/**
+ * Pošle obrázky AI a vrátí surový text odpovědi. Používá hlavní AI z nastavení; když jí dojde limit nebo kredit
+ * (nebo selže klíč, model, služba), přepne na další AI s vloženým klíčem a poznamená si to do `aiUsage`.
+ * Při přepnutí vyvolá událost `ai-switch` ({ from, to, reason }).
+ */
+async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 'song', signal, maxSide = 2400 } = {}) {
+  const chain = aiChain(settings);
+  if (!chain.length) {
+    const main = aiConfig(settings);
+    throw new Error(`Chybí API klíč ${main.provider === 'anthropic' ? 'ke Claude' : main.provider === 'gemini' ? 'ke Gemini' : 'k ChatGPT'} (Nastavení → Rozpoznávání textu z fotek).`);
+  }
+  const datas = [];
+  for (const src of canvasOrBlobs) {
+    const b = await toJpeg(src, maxSide);
+    datas.push({ type: b.type || 'image/jpeg', data: await blobToBase64(b) });
+  }
+  const now = Date.now();
+  const ready = chain.filter((c) => (cooldown.get(c.provider) || 0) <= now);
+  const list = ready.length ? ready : chain; // všem je „zakázáno“: zkusíme je znovu, hlavní první
+  const earlier = [];
+  for (let i = 0; i < list.length; i++) {
+    const cfg = list[i];
+    const last = i === list.length - 1;
+    try {
+      // když je k dispozici záloha, kvůli limitu se nečeká, rovnou se přepne
+      const out = await withRetry(() => callProvider(cfg, datas, { prompt, schema, schemaName, signal }), { signal, tries: last ? 4 : 2, rateRetry: last });
+      aiUsage[cfg.provider] = (aiUsage[cfg.provider] || 0) + 1;
+      return out;
+    } catch (e) {
+      if (e?.name === 'AbortError' || signal?.aborted) throw e;
+      if (last || !canFallback(e)) {
+        if (earlier.length) e.message += ` (Předtím: ${earlier.join(' | ')})`;
+        throw e;
+      }
+      const fresh = (cooldown.get(cfg.provider) || 0) <= Date.now(); // souběžné strany by hlásily totéž několikrát
+      cooldown.set(cfg.provider, Date.now() + coolDownMs(e));
+      earlier.push(e.message);
+      const to = list[i + 1].provider;
+      if (fresh) { try { window.dispatchEvent(new CustomEvent('ai-switch', { detail: { from: cfg.provider, to, reason: e.message } })); } catch { /* nevadí */ } }
+    }
+  }
+}
+
+/** Zopakuje volání při přetížení služby nebo výpadku sítě (429 s krátkým čekáním, 5xx, spojení). */
+async function withRetry(fn, { tries = 4, signal, rateRetry = true } = {}) {
   for (let i = 0; ; i++) {
     try {
       return await fn();
     } catch (e) {
-      if (signal?.aborted || e?.name === 'AbortError' || !e?.retryable || i >= tries - 1) throw e;
-      await new Promise((r) => setTimeout(r, [2500, 7000, 16000][i] ?? 16000));
+      const rate = e?.status === 429;
+      if (signal?.aborted || e?.name === 'AbortError' || !e?.retryable || (rate && !rateRetry) || i >= tries - 1) throw e;
+      const wait = rate && e.wait != null ? Math.min(e.wait + 1, 60) * 1000 : [2500, 7000, 16000][i] ?? 16000;
+      await new Promise((r) => setTimeout(r, wait));
     }
   }
 }
@@ -231,7 +320,7 @@ async function withRetry(fn, { tries = 4, signal } = {}) {
  * Pošle fotky jedné písničky AI a vrátí { title, author, note, text }.
  */
 export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
-  const raw = await withRetry(() => aiCall(canvasOrBlobs, settings, { prompt: AI_PROMPT, schema: SONG_SCHEMA, signal }), { signal });
+  const raw = await aiCall(canvasOrBlobs, settings, { prompt: AI_PROMPT, schema: SONG_SCHEMA, signal });
   const r = parseAiResult(raw);
   if (!r.text.trim()) throw new Error('AI nevrátila žádný text. Zkus to znovu, případně s lépe nasvícenou fotkou.');
   return r;
@@ -239,7 +328,7 @@ export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
 
 /** Přečte jednu stranu zpěvníku: { kind, contents, songs } nebo { failed, reason }. */
 export async function aiReadBookPage(canvas, settings, { signal } = {}) {
-  const raw = await withRetry(() => aiCall([canvas], settings, { prompt: BOOK_PROMPT, schema: BOOK_SCHEMA, schemaName: 'songbook_page', signal, maxSide: 2600 }), { signal });
+  const raw = await aiCall([canvas], settings, { prompt: BOOK_PROMPT, schema: BOOK_SCHEMA, schemaName: 'songbook_page', signal, maxSide: 2600 });
   return parseBookPage(raw);
 }
 
@@ -249,6 +338,14 @@ export async function listOpenAiModels(key, { signal } = {}) {
   const res = await netFetch('https://api.openai.com/v1/models', { signal, headers: { authorization: 'Bearer ' + key } }, 'openai');
   if (!res.ok) throw await readError(res, 'openai');
   return filterOpenAiModels((await res.json()).data);
+}
+
+/** Načte z účtu Google seznam modelů Gemini (zároveň ověří klíč a to, že prohlížeč smí API volat). */
+export async function listGeminiModels(key, { signal } = {}) {
+  if (!key) throw new Error('Nejdřív vlož API klíč.');
+  const res = await netFetch(`${GEMINI}/models?pageSize=200`, { signal, headers: { 'x-goog-api-key': key } }, 'gemini');
+  if (!res.ok) throw await readError(res, 'gemini');
+  return filterGeminiModels((await res.json()).models);
 }
 
 function blobToBase64(blob) {

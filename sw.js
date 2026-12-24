@@ -1,7 +1,7 @@
 // Service worker: aplikace funguje i bez internetu.
 // - soubory aplikace: nejdřív síť (ať je vidět nová verze), při výpadku mezipaměť
 // - knihovny (vendor/): z mezipaměti, stáhnou se jednou
-const VERSION = 'v1.2.0';
+const VERSION = 'v1.3.0';
 const SHELL = `zpevnik-shell-${VERSION}`;
 const VENDOR = 'zpevnik-vendor-v1';
 

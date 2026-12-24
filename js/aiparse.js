@@ -173,16 +173,56 @@ function tidyText(t) {
   return String(t).replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/^\n+/, '').replace(/\s+$/, '') + '\n';
 }
 
+const NAMES = { openai: 'ChatGPT', anthropic: 'Claude', gemini: 'Gemini' };
+export const providerLabel = (p) => NAMES[p] || 'AI';
+
+/** Sečte „1h2m3.5s“, „250ms“ apod. na sekundy; null, když v textu žádná doba není. */
+export function parseDuration(str) {
+  let total = 0;
+  let found = false;
+  for (const m of String(str || '').matchAll(/(\d+(?:\.\d+)?)\s*(ms|h|m|s)(?![a-z])/gi)) {
+    const n = parseFloat(m[1]);
+    const u = m[2].toLowerCase();
+    total += u === 'h' ? n * 3600 : u === 'm' ? n * 60 : u === 's' ? n : n / 1000;
+    found = true;
+  }
+  return found ? total : null;
+}
+
+/** Za jak dlouho smí jít požadavek zopakovat, podle textu chyby („try again in 6m0s“, „retry in 25.3s“). */
+export function retryWaitSeconds(message = '') {
+  const m = /(?:try again|retry)\s+in\s+((?:\d+(?:\.\d+)?\s*(?:ms|h|m|s)\s*)+)/i.exec(String(message));
+  return m ? parseDuration(m[1]) : null;
+}
+
+/** Je to chyba kvůli vyčerpanému kreditu nebo denní kvótě (čekání na minutu nepomůže)? */
+export const isQuotaMessage = (message = '') => /insufficient_quota|exceeded your current quota|credit balance|out of credits|billing|prepa(?:y|id)/i.test(String(message));
+
+export function formatWait(sec) {
+  if (sec == null || !isFinite(sec)) return '';
+  if (sec < 90) return `${Math.max(1, Math.round(sec))} s`;
+  if (sec < 5400) return `${Math.round(sec / 60)} min`;
+  const h = Math.floor(sec / 3600);
+  const mi = Math.round((sec % 3600) / 60);
+  return mi ? `${h} h ${mi} min` : `${h} h`;
+}
+
 /** Srozumitelná česká hláška k chybě z API. */
 export function explainAiError(provider, status, message = '') {
-  const name = provider === 'anthropic' ? 'Claude' : 'ChatGPT';
+  const name = providerLabel(provider);
   const m = String(message || '');
+  const short = m.length > 180 ? m.slice(0, 177) + '…' : m;
   if (status === 401) return `${name}: klíč nebyl přijat. Zkontroluj, že je zkopírovaný celý a bez mezer.`;
-  if (status === 403) return `${name}: přístup odmítnut (${m || '403'}). Klíč nemá právo tento model použít.`;
-  if (status === 404 || (/model/i.test(m) && /(not found|does not exist|access)/i.test(m))) return `${name}: tenhle model neexistuje nebo k němu nemáš přístup. V Nastavení zkus „Načíst seznam modelů“ a vyber jiný. (${m})`;
-  if (status === 429) return `${name}: vyčerpaný limit nebo kredit. U ChatGPT zkontroluj, že máš na platform.openai.com dobitý kredit. (${m})`;
+  if (status === 402) return `${name}: vyčerpaný kredit. Dobij ho u poskytovatele.${short ? ` (${short})` : ''}`;
+  if (status === 403) return `${name}: přístup odmítnut (${short || '403'}). Klíč nemá právo tento model použít.`;
+  if (status === 404 || (/model/i.test(m) && /(not found|does not exist|access)/i.test(m))) return `${name}: tenhle model neexistuje nebo k němu nemáš přístup. V Nastavení zkus „Načíst seznam modelů“ a vyber jiný. (${short})`;
+  if (status === 429) {
+    const w = retryWaitSeconds(m);
+    const where = provider === 'openai' ? ' U ChatGPT zkontroluj na platform.openai.com kredit a limity.' : provider === 'gemini' ? ' U Gemini zkontroluj limity v Google AI Studiu (aistudio.google.com).' : '';
+    return `${name}: vyčerpaný limit nebo kredit${w ? `, znovu to půjde asi za ${formatWait(w)}` : ''}.${where}${short ? ` (${short})` : ''}`;
+  }
   if (status >= 500) return `${name}: služba má právě potíže (${status}). Zkus to za chvíli.`;
-  return `${name}: ${m || 'chyba ' + status}`;
+  return `${name}: ${short || 'chyba ' + status}`;
 }
 
 /** Z odpovědi OpenAI (chat/completions) vybere text. */
@@ -201,5 +241,29 @@ export function filterOpenAiModels(list) {
   return (list || [])
     .map((m) => m.id)
     .filter((id) => /^(gpt-|chatgpt-|o\d)/i.test(id) && !bad.test(id))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+}
+
+const blocked = (msg) => Object.assign(new Error(msg), { fallback: true });
+
+/** Z odpovědi Gemini (generateContent) vybere text. */
+export function geminiText(json) {
+  const c = json?.candidates?.[0];
+  const text = (c?.content?.parts || []).filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('');
+  if (text.trim()) return text;
+  const block = json?.promptFeedback?.blockReason;
+  if (block) throw blocked(`Gemini odmítl fotku zpracovat (${block}).`);
+  if (c?.finishReason === 'MAX_TOKENS') throw blocked('Gemini: odpověď se nevešla do limitu. Zkus to znovu nebo jiný model.');
+  if (c?.finishReason && c.finishReason !== 'STOP') throw blocked(`Gemini nevrátil text (${c.finishReason}).`);
+  throw blocked('Gemini nevrátil žádný text.');
+}
+
+/** Z odpovědi GET /v1beta/models vybere modely, které umí číst fotky a psát text. */
+export function filterGeminiModels(list) {
+  const bad = /(tts|image|embed|live|audio|robotics|computer|aqa|imagen|veo|learnlm|banana|native|deep-research)/i;
+  return (list || [])
+    .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map((m) => String(m.name || '').replace(/^models\//, ''))
+    .filter((id) => /^gemini-/i.test(id) && !bad.test(id))
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
 }
