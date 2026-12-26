@@ -31,6 +31,22 @@ const loadJob = () => { try { return JSON.parse(localStorage.getItem(JKEY) || 'n
 const saveJob = (patch) => { try { localStorage.setItem(JKEY, JSON.stringify({ ...(loadJob() || {}), ...patch })); } catch { /* bez úložiště to jen nepůjde obnovit */ } };
 const clearJob = () => { try { localStorage.removeItem(JKEY); } catch { /* nic */ } };
 
+/** Běží právě čtení zpěvníku? (nesmí se mazat složky, do kterých se ukládá) */
+export const bookRunning = () => !!active;
+
+/** Po smazání všech písní z knihy zapomene její průběh a uložené PDF, ať se dá zpěvník načíst znovu od první strany. */
+export async function forgetBooks(ids) {
+  for (const id of ids) {
+    if (S.songs.some((s) => s.bookId === id)) continue;
+    try {
+      const all = JSON.parse(localStorage.getItem(PKEY) || '{}');
+      delete all[id];
+      localStorage.setItem(PKEY, JSON.stringify(all));
+    } catch { /* nic */ }
+    try { await db.deleteFile(id); } catch { /* nic */ }
+  }
+}
+
 let active = null; // běžící čtení v téhle stránce: { ctrl }
 let lastSummary = null; // podklady pro tlačítko „Souhrn“
 

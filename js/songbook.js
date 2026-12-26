@@ -1,6 +1,7 @@
 // Import celého zpěvníku: prompt pro jednu stranu, rozbor odpovědi a sloučení písní přes strany.
 // Bez závislostí na prohlížeči (běží i v Node – testy).
-import { TEXT_RULES, cleanAiText } from './aiparse.js';
+import { TEXT_RULES, cleanAiText, verseWarning } from './aiparse.js';
+import { fillVerseChords } from './verses.js';
 import { titleFromLyrics } from './songtext.js';
 
 export const BOOK_PROMPT = `Toto je jedna strana ze zpěvníku s písničkami a akordy. Strana může být otočená. Na straně může být víc písniček, písnička může začínat nebo končit uprostřed strany nebo pokračovat na další straně. Strana může být také obsah zpěvníku, předmluva nebo prázdná.
@@ -8,7 +9,7 @@ export const BOOK_PROMPT = `Toto je jedna strana ze zpěvníku s písničkami a 
 Vrať přesně jeden JSON objekt a nic dalšího:
 {"kind": "songs", "contents": [{"number": "", "title": ""}], "songs": [{"number": "", "title": "", "author": "", "note": "", "text": "", "continues_previous": false, "continues_next": false, "unsure": ""}]}
 
-kind: "contents", když je strana obsah zpěvníku (seznam čísel a názvů písní). "songs", když na straně jsou písničky. "other" pro předmluvu, rejstřík, prázdnou stranu a podobně.
+kind: "contents", když je strana obsah zpěvníku (seznam čísel a názvů písní). "songs", když na straně jsou písničky. "other" pro vše ostatní, co není písnička ani obsah: přebal a obálka (obrázek, název zpěvníku, vydavatel, rok), titulní strana, zadní strana, předmluva, rejstřík, poznámky, reklama, prázdná strana. Z přebalu ani z titulní strany nikdy nedělej písničku, vrať kind "other" a prázdné songs.
 contents: jen u kind "contents": každá položka seznamu, number je číslo písně (jen číslice), title je název bez čísla. Jinak prázdné pole.
 songs: písně na straně v pořadí shora dolů (u dvou sloupců nejdřív levý, pak pravý). Jen u kind "songs", jinak prázdné pole.
 number: číslo písně u jejího názvu, jen číslice ("47"). Když číslo u písně není, "".
@@ -18,7 +19,7 @@ note: kapodastr, ladění, tempo nebo jiná poznámka (např. "Capo 2", "Bez dru
 text: samotná písnička, řádky odděluj znakem nového řádku. Číslo písně a název do textu nepiš.
 continues_previous: true, když část na začátku strany je pokračováním písně z předchozí strany (nahoře není číslo ani název a text navazuje).
 continues_next: true, když píseň na konci strany zjevně pokračuje na další straně.
-unsure: krátce česky, v čem si nejsi jistý (nečitelné místo, nejasná hranice mezi písněmi, nejasné číslo nebo název). Když jsi sloce mimo notový zápis doplnil akordy podle jiné sloky, napiš např. "Akordy ve 3. sloce doplněny odhadem". Když jsi si jistý, "".
+unsure: krátce česky, v čem si nejsi jistý (nečitelné místo, nejasná hranice mezi písněmi, nejasné číslo nebo název). Když jsi si jistý, "".
 
 ${TEXT_RULES}`;
 
@@ -167,7 +168,10 @@ export class BookMerger {
       return done;
     }
     for (const c of result.contents || []) this.toc[c.number] = c.title;
-    const songs = result.songs || [];
+    let songs = result.songs || [];
+    // přebal, titulní strana, obsah, předmluva: když AI i tak vrátí „písničku“, vezme se jen tehdy, když vypadá jako opravdová
+    // (má akordy a víc řádků). Obrázek na přebalu bez akordů tak písničkou nikdy nebude.
+    if (result.kind && result.kind !== 'songs') songs = songs.filter((x) => /\[[^\]\n]+\]/.test(x.text) && x.text.trim().split('\n').length >= 2);
     songs.forEach((s, j) => {
       const cont = j === 0 && (s.continuesPrev || (!s.number && !s.title));
       if (cont && this.open) {
@@ -211,8 +215,18 @@ export class BookMerger {
     if (!s) return null;
     this.open = null;
     this._title(s);
+    this._fillVerses(s);
     this._checks(s);
     return s;
+  }
+
+  /** Sloky bez akordů dostanou akordy z první sloky (podle řádků a slabik). */
+  _fillVerses(s) {
+    const f = fillVerseChords(s.text);
+    if (!f.filled.length) return;
+    s.text = f.text;
+    s.review = s.review.filter((r) => !/^Akordy ve slo/.test(r));
+    if (f.mismatch.length) s.review.push(verseWarning(f));
   }
 
   _title(s) {

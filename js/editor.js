@@ -10,6 +10,7 @@ import { aiConfig, aiChain } from './settings.js';
 import { providerLabel } from './aiparse.js';
 import { removeRedInk } from './redink.js';
 import { extractDirectives } from './aiparse.js';
+import { fillVerseChords, toInline } from './verses.js';
 
 const NOTATION_LABEL = { cz: 'české (H, B)', int: 'mezinárodní (B, Bb)' };
 
@@ -52,6 +53,8 @@ export function viewEditor(route) {
       <div id="pane-text">
         <textarea id="f-text" class="mono" wrap="off" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" aria-label="Text písničky s akordy"></textarea>
         <p class="hint">Akordy piš buď přímo do textu před slabiku ([Am]ahoj), nebo na samostatný řádek nad text a zarovnej je mezerami.</p>
+        <div class="btnrow"><button class="btn" id="b-verses">♪ Akordy z 1. sloky do dalších slok</button></div>
+        <p class="hint">Opíše akordy první sloky do ostatních slok (podle řádků a slabik). Hodí se, když má sloka 2, 3… akordy špatně nebo žádné.</p>
         ${images.length ? `<div class="btnrow"><button class="btn" id="b-ocr">Přečíst znovu offline</button><button class="btn" id="b-ai">✨ Přečíst znovu pomocí AI (${providerLabel(aiConfig(S.settings).provider)})</button></div>` : ''}
       </div>
       <div id="pane-preview" hidden><div class="scroll-preview songtext" id="preview" style="--fs:${S.settings.fontSize}px"></div></div>
@@ -163,6 +166,19 @@ export function viewEditor(route) {
     dirty = true;
     return true;
   };
+
+  $('#b-verses').addEventListener('click', async () => {
+    const inline = toInline(ta.value, notationNow());
+    const probe = fillVerseChords(inline, { force: true });
+    if (!probe.filled.length) { toast('Nenašel jsem sloky („1. sloka“, „2. sloka“…) s akordy v první z nich.', 5000); return; }
+    const soft = fillVerseChords(inline);
+    const overwrite = probe.filled.filter((n) => !soft.filled.includes(n));
+    if (overwrite.length && !(await confirmDialog(`Akordy ve ${overwrite.length === 1 ? 'sloce' : 'slokách'} ${overwrite.join(', ')} se přepíšou akordy z ${probe.ref}. sloky. Pokračovat?`, { ok: 'Přepsat', danger: true }))) return;
+    ta.value = probe.text;
+    dirty = true;
+    toast(`Akordy z ${probe.ref}. sloky doplněny do: ${probe.filled.join(', ')}.${probe.mismatch.length ? ' Sloky ' + probe.mismatch.join(', ') + ' se liší počtem řádků nebo slabik, zkontroluj je.' : ''}`, 6000);
+    if (tab === 'preview') renderPreview();
+  });
 
   $('#b-ocr')?.addEventListener('click', async () => {
     const prog = progressOverlay('Čtu fotku offline');

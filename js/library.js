@@ -5,7 +5,7 @@ import { saveSettings } from './settings.js';
 import { $, $$, toast, openSheet, closeSheet, confirmDialog, promptDialog, menuSheet, pickFolder, progressOverlay, icon, norm, debounce } from './ui.js';
 import { esc } from './render.js';
 import { importFile } from './importers.js';
-import { openSongbookImport } from './songbookrun.js';
+import { openSongbookImport, bookRunning, forgetBooks } from './songbookrun.js';
 import { parseSong, songKey, lyricsOnly } from './songtext.js';
 import { keyToString } from './music.js';
 
@@ -24,7 +24,7 @@ function info(song) {
     sig,
     keyStr: key ? keyToString(key, S.settings.notation) : '',
     lyrics: null,
-    norm: norm(song.title + ' ' + (song.artist || '') + ' ' + (song.number || '')),
+    norm: norm(song.title + ' ' + (song.artist || '') + ' ' + (song.number || '') + ' ' + (song.note || '')),
   };
   return song._info;
 }
@@ -62,12 +62,35 @@ async function newFolder(parentId) {
   rerender();
 }
 
+const plural = (n, one, few, many) => `${n} ${n === 1 ? one : n >= 2 && n <= 4 ? few : many}`;
+
+/** Smaže složku, všechny její podsložky a všechny písničky v nich. */
+export async function deleteFolderDeep(f) {
+  if (bookRunning()) { toast('Právě se čte zpěvník (lišta nahoře). Počkej na konec, nebo čtení zruš křížkem.', 5000); return false; }
+  const ids = descendantFolderIds(f.id);
+  const songs = S.songs.filter((s) => ids.has(s.folderId));
+  const subs = ids.size - 1;
+  const what = [plural(songs.length, 'písnička', 'písničky', 'písniček'), subs ? plural(subs, 'podsložka', 'podsložky', 'podsložek') : ''].filter(Boolean).join(' a ');
+  if (!(await confirmDialog(`Smazat složku „${f.name}“ i s celým obsahem (${what})? Nejde to vrátit.`, { ok: 'Smazat vše', danger: true }))) return false;
+  if (songs.length >= 10 && !(await confirmDialog(`Opravdu? Smaže se ${plural(songs.length, 'písnička', 'písničky', 'písniček')}. Záloha je v Nastavení → Uložit zálohu.`, { ok: 'Ano, smazat', danger: true }))) return false;
+  const books = new Set(songs.map((s) => s.bookId).filter(Boolean));
+  for (const s of songs) await db.deleteSong(s.id);
+  for (const id of ids) await db.deleteFolder(id);
+  S.songs = S.songs.filter((s) => !ids.has(s.folderId));
+  S.folders = S.folders.filter((x) => !ids.has(x.id));
+  await forgetBooks(books);
+  toast(`Složka smazána (${what})`, 3500);
+  rerender();
+  return true;
+}
+
 async function folderMenu(f) {
   const a = await menuSheet(f.name, [
     { id: 'rename', icon: '✏️', label: 'Přejmenovat' },
     { id: 'sub', icon: '📁', label: 'Nová podsložka' },
     { id: 'move', icon: '↪️', label: 'Přesunout složku' },
-    { id: 'del', icon: '🗑️', label: 'Smazat složku', danger: true },
+    { id: 'del', icon: '🗑️', label: 'Smazat složku (obsah zůstane)', danger: true },
+    { id: 'delall', icon: '🗑️', label: 'Smazat složku i s písničkami', danger: true },
   ]);
   if (a === 'rename') {
     const name = await promptDialog('Přejmenovat složku', f.name);
@@ -80,6 +103,8 @@ async function folderMenu(f) {
     f.parentId = target;
     await db.saveFolder(f);
     rerender();
+  } else if (a === 'delall') {
+    await deleteFolderDeep(f);
   } else if (a === 'del') {
     const n = countSongsDeep(f.id);
     const msg = n
@@ -233,12 +258,29 @@ function sortSongs(list) {
   const t = (x) => x.title || '';
   if (s === 'newest') return list.sort((a, b) => (b.created || 0) - (a.created || 0));
   if (s === 'opened') return list.sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0) || t(a).localeCompare(t(b), 'cs'));
+  if (s === 'note') {
+    // podle poznámky: čísla ("č. 2", "10.") podle hodnoty, pak ostatní abecedně, písně bez poznámky na konec
+    const key = (x) => {
+      const n = (x.note || '').trim();
+      const m = /^(?:č(?:íslo|\.)?\s*)?(\d+)/i.exec(n);
+      return { n, num: m ? Number(m[1]) : null };
+    };
+    const cmp = (a, b) => a.localeCompare(b, 'cs', { sensitivity: 'base', numeric: true });
+    return list.sort((a, b) => {
+      const ka = key(a);
+      const kb = key(b);
+      if (!ka.n !== !kb.n) return ka.n ? -1 : 1;
+      if ((ka.num === null) !== (kb.num === null)) return ka.num !== null ? -1 : 1;
+      if (ka.num !== null && ka.num !== kb.num) return ka.num - kb.num;
+      return cmp(ka.n, kb.n) || cmp(t(a), t(b));
+    });
+  }
   return list.sort((a, b) => t(a).localeCompare(t(b), 'cs', { sensitivity: 'base' }));
 }
 
 function songRow(song, { showPath = false, words = null } = {}) {
   const i = info(song);
-  const sub = [song.number ? 'č. ' + song.number : '', song.artist, showPath || lib.q ? folderPathName(song.folderId) : ''].filter(Boolean).join(' · ');
+  const sub = [song.number ? 'č. ' + song.number : '', S.settings.sort === 'note' ? song.note : '', song.artist, showPath || lib.q ? folderPathName(song.folderId) : ''].filter(Boolean).join(' · ');
   const snip = words && S.settings.fullTextSearch ? snippet(song, words) : '';
   return `<div class="row song" data-song="${esc(song.id)}" tabindex="0">
     <div class="row-main"><div class="row-title">${esc(song.title)}</div>
@@ -322,7 +364,7 @@ export function viewLibrary(route) {
     <div class="filters">
       <label class="chip toggle"><input type="checkbox" id="fts" ${S.settings.fullTextSearch ? 'checked' : ''}><span>Hledat i v textu</span></label>
       <label class="chip toggle" id="revf" hidden><input type="checkbox"><span>Ke kontrole</span></label>
-      <select id="sort" aria-label="Řazení"><option value="title">A–Z</option><option value="newest">Nejnovější</option><option value="opened">Naposledy hrané</option></select>
+      <select id="sort" aria-label="Řazení"><option value="title">A–Z</option><option value="newest">Nejnovější</option><option value="opened">Naposledy hrané</option><option value="note">Podle poznámky</option></select>
       <select id="keyf" aria-label="Tónina"></select>
     </div>
     <main id="list" class="list"></main>

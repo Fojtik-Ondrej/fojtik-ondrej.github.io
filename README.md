@@ -106,6 +106,15 @@ Testy pro vývoj: `node --test tests/*.test.mjs` (ve vývojové kopii, nejsou so
 - Čtení běží, dokud je aplikace spuštěná, i když přepneš do jiné aplikace. Android ale může Chrome po delší době v pozadí uspat nebo vypnout. Rozečtená PDF a průběh se proto ukládají do telefonu: když se čtení přeruší, lišta při dalším otevření nabídne **Pokračovat** od místa, kde skončilo, bez nového výběru souboru.
 - Záruku „poběží celou noc se zhasnutým displejem“ webová aplikace dát nemůže. Nejjistější je nechat telefon na Wi-Fi, zapnutý a aplikaci otevřenou.
 
+## Co je nového ve verzi 1.6
+
+- **Smazat složku i s písničkami.** V nabídce složky (tři tečky) je nová položka „Smazat složku i s písničkami“. Smaže i podsložky. Před smazáním ukáže počet písní, u 10 a víc písní se zeptá podruhé. Starší „Smazat složku“ dál přesouvá obsah o úroveň výš. Po smazání zpěvníku se zapomene i průběh jeho čtení, takže ho jde načíst znovu od první strany.
+- **Akordy ve slokách spočítá aplikace, ne AI.** AI teď sloky mimo noty přepíše jen jako slova. Akordy z 1. sloky se do dalších slok přenesou podle řádků a slabik, tedy na stejná místa melodie. Když se sloka liší počtem řádků nebo slabik, písnička dostane značku ke kontrole. U už uložených písní s chybnými akordy v dalších slokách pomůže v editoru tlačítko „Akordy z 1. sloky do dalších slok“.
+- **Fis je F#, ne F#mi.** Velké písmeno je dur (Fis, Cis, Es, As), malé moll (fis).
+- **Jednopísmenná slova** (k, s, v, z…) mají v pokynech pro AI výslovně zakázáno se lepit k dalšímu slovu („k nebi“, ne „knebi“). Jistotu to nedává, AI to může občas udělat dál, a pak se to opraví v editoru.
+- **Přebal, titulní strana a obsah** ve zpěvníku z PDF se nečtou jako písně. Obsah se použije k doplnění názvů. Když AI i tak z přebalu vrátí „písničku“ bez akordů, zahodí se.
+- **Řazení podle poznámky.** V seznamu přibylo řazení „Podle poznámky“: poznámky začínající číslem („č. 2“, „10.“) jdou podle čísla, pak ostatní abecedně, písně bez poznámky na konec. V řádku je pak poznámka vidět a hledání ji prohledává.
+
 ## Co je nového ve verzi 1.5
 
 - **Krátký limit se přečká sám.** Když AI napíše „limit vyčerpán, zkus za 47 s“, aplikace počká a pokračuje sama. Platí to pro čekání do 2 minut (typicky minutový limit zdarma u Gemini). V horní liště pak vidíš „Čekám na limit Gemini (ještě N s)“. Delší čekání (hodiny, dny, došly kredity) čtení jako dřív zastaví, uloží, co stihlo, a nabídne pokračování nebo přepnutí na další AI.

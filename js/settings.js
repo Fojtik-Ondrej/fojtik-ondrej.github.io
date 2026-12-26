@@ -26,7 +26,7 @@ export const DEFAULTS = {
   aiWifiOnly: true,
   bookConcurrency: 3, // kolik stran zpěvníku se čte souběžně
   removeRed: true, // před čtením přebarvit červené ruční psaní na barvu papíru
-  sort: 'title', // title | newest | opened
+  sort: 'title', // title | newest | opened | note
 };
 
 let cache = null;

@@ -522,7 +522,7 @@ export async function importFile(file, { notation = 'cz', onProgress, settings =
     const r = await readCanvas(canvas, { notation, onProgress, settings });
     text = r.text;
     via = r.via;
-    if (r.via === 'ai') meta = { title: r.title, author: r.author, note: r.note };
+    if (r.via === 'ai') { meta = { title: r.title, author: r.author, note: r.note }; if (r.warnings) warnings.push(...r.warnings); }
     if (r.via === 'ocr') warnings.push('Rozpoznáno offline. U ručně psaných poznámek a drobných akordů bývá potřeba ruční oprava (případně použij AI v Nastavení).');
   } else {
     throw new Error('Tento typ souboru neumím otevřít: ' + (name || type));

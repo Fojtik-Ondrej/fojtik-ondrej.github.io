@@ -1,23 +1,23 @@
 // AI: prompt, rozbor odpovědi a srozumitelné chyby. Bez závislostí na prohlížeči (běží i v Node – testy).
+import { fillVerseChords } from './verses.js';
 
 /** Pravidla pro zápis textu, společná pro jednu písničku i celý zpěvník. */
 export const TEXT_RULES = `FORMÁT TEXTU (velmi důležité)
 - Akordy piš přímo do řádku se slovy, v hranatých závorkách, těsně PŘED slabiku, nad kterou akord stojí na stránce: "[C6]Ty [Cmaj7]jsi, Bože věrný". Žádné zarovnávání mezerami a žádné samostatné řádky s akordy nad textem. Akord může být i uprostřed slova: "Bo[Am]že".
-- Akordy přepiš přesně, jak jsou napsané (Bmi, D/F#, H, B, C6, F#°). Nic netransponuj a nepřepisuj do jiného zápisu. Jediná výjimka: v českých zpěvnících se moll často píše malým písmenem (a, e, fis, h, dmi, ami). Takový akord přepiš velkým písmenem s koncovkou mi: Ami, Emi, F#mi, Hmi, Dmi.
+- Akordy přepiš přesně, jak jsou napsané (Bmi, D/F#, H, B, C6, F#°). Nic netransponuj a nepřepisuj do jiného zápisu. Jediná výjimka: v českých zpěvnících se moll často píše malým písmenem (a, e, fis, h, dmi, ami). Takový akord přepiš velkým písmenem s koncovkou mi: Ami, Emi, F#mi, Hmi, Dmi. Velké písmeno je dur: Fis je F#, Cis je C#, Es je Eb, As je Ab (nikdy F#mi).
 - Akord v kulatých závorkách, např. (g) nebo (D), je volitelný. Závorky nepiš, zapiš jen samotný akord, tedy (g) jako [Gmi] a (D) jako [D].
 - Akordy bez slov (předehra, mezihra, dohra) napiš na samostatný řádek jen jako akordy: "[Am] [G] [F]".
-- Slova přepiš česky, s diakritikou, nic nepřidávej a nevynechávej. Co je nečitelné, nahraď znakem ?.
-- Mezery: mezera patří jen MEZI slova, nikdy doprostřed slova. Text v notách bývá pod notami roztažený s velkými mezerami, ale to nejsou mezery mezi slovy. Slova poznáš podle významu: "sil-něj-ší" je "silnější", "j e" je "je", nikdy "siln ější" ani "j e".
+- Slova přepiš česky, s diakritikou, nic nepřidávej a nevynechávej. Jednopísmenná slova k, s, v, z, o, u, a, i jsou samostatná slova a nikdy se nelepí na následující slovo: "se k nebi tyčí" (ne "knebi"), "v jednom tónu", "z pece", "s ním". Co je nečitelné, nahraď znakem ?.
+- Mezery: slabiky jednoho slova jsou v notách spojené pomlčkou ("ne - bi"), slova od sebe jsou oddělená mezerou bez pomlčky, i když je mezera v notách velká. Mezera patří jen MEZI slova, nikdy doprostřed slova. Text v notách bývá pod notami roztažený s velkými mezerami, ale to nejsou mezery mezi slovy. Slova poznáš podle významu: "sil-něj-ší" je "silnější", "j e" je "je", nikdy "siln ější" ani "j e".
 - Každý řádek patří jen té sloce, ve které stojí. Nikdy nepřenášej slova z jedné sloky do druhé, každá sloka má vlastní slova.
 
 SLOKY
 - Číslo na začátku řádku textu (1., 2., 3.) je číslo sloky. Pod jednou osnovou bývá víc řádků textu pod sebou (1., 2.): jsou to různé sloky zpívané na stejnou melodii.
 - Každou sloku vypiš celou a vcelku. Před ni dej samostatný řádek "1. sloka", "2. sloka" atd. Teprve po konci celé 1. sloky následuje 2. sloka. Řádky různých slok nikdy nestřídej.
 - Sloka často pokračuje na další osnově. Když mezi osnovami není značka opakování, text sloky pokračuje, i když je u dalšího řádku znovu číslo sloky. Například řádek "1." na druhé osnově je pokračování 1. sloky.
-- Akordy musí být nad KAŽDOU slokou, ne jen nad první. Akordy sloky 1 u sloky 2 a dalších nevynechávej.
-- Sloky vytištěné pod notami (1., 2., 3. pod sebou pod jednou osnovou): akord patří před slabiku, která ve sloce stojí pod stejným místem osnovy (pod stejnou notou nebo dobou) jako v 1. sloce. Když má sloka jiný počet slabik, akord posuň na slabiku, která v této sloce vychází na stejné místo melodie.
-- Sloky vytištěné mimo notový zápis (obyčejný text bez akordů, např. nad nebo pod osnovami): doplň jim akordy podle sloky z notového zápisu, řádek po řádku. Stejný řádek melodie dostane stejné akordy v témže pořadí. Akord vlož před slabiku, na které se harmonie mění (nejčastěji začátek řádku nebo začátek fráze), počítej slabiky. Počet řádků a slova sloky neměň, přidej jen akordy.
-- Když si u sloky mimo noty nejsi jistý, kam akordy patří, dej je alespoň na začátky řádků, nevynechávej je.
+- Akordy piš jen tam, kde opravdu stojí na stránce. Sloky vytištěné pod notami (1., 2., 3. pod sebou pod jednou osnovou): akord patří před slabiku, která ve sloce stojí pod stejnou notou nebo dobou jako v 1. sloce.
+- Sloky vytištěné mimo notový zápis (obyčejný text bez akordů, např. pod osnovami) přepiš jen jako slova, BEZ akordů. Žádné akordy do nich nedoplňuj, nehádej je a nekopíruj z jiné sloky: aplikace je doplní sama podle 1. sloky, spolehlivěji než ty.
+- Zpívané slovo "Ref." na konci řádku sloky (odkaz na refrén) ponech v textu.
 - Refrén (Ref.) napiš pod samostatný řádek "Refrén". Podobně Předehra, Mezihra, Bridge, Dohra. Části odděl prázdným řádkem.
 - Úsek označený jako opakovaný (|: :|, 1. a 2. závorka, D.C., "x2") napiš jen jednou, bez značek opakování.
 
@@ -106,6 +106,9 @@ export function normalizeChordTags(text) {
   return String(text).replace(/\[([^\]\n]*)\]/g, (all, inner) => {
     let t = inner.trim();
     if (/^\(\s*[^()]+\s*\)$/.test(t)) t = t.slice(1, -1).trim();
+    // velké písmeno + is/es je dur: Fis = F#, Cis = C#, Es = Eb, As = Ab
+    const cz = /^([A-H])(is|es)((?:mi|m|maj7?|dim|aug|sus[24]?|add\d+|\d+|\/[A-Ha-h][#b]?|[°+])*)$/.exec(t) || /^([AE])(s)(?!us)((?:mi|m|maj7?|dim|aug|add\d+|\d+|\/[A-Ha-h][#b]?|[°+])*)$/.exec(t);
+    if (cz) return `[${cz[1]}${cz[2] === 'is' ? '#' : 'b'}${cz[3]}]`;
     const m = /^([a-h])(is|es|s|#|b)?(mi|m)?(\d{0,2})(\/[A-Ha-h][#b]?)?$/.exec(t);
     if (m && !(m[1] === 'b' && m[2] && !m[3])) {
       const root = m[1].toUpperCase() + (m[2] ? ACCID[m[2]] : '');
@@ -123,12 +126,21 @@ export function cleanAiText(text) {
 /** Společný úklid: direktivy {title: …}, pomlčky ve slovech, mezery. Hodnoty z polí mají přednost před direktivami. */
 function finish({ title = '', author = '', note = '', text = '' }) {
   const d = extractDirectives(text);
-  return {
+  const f = fillVerseChords(tidyText(fixSplitWords(removeSyllableHyphens(normalizeChordTags(d.text)))));
+  const out = {
     title: cleanTitle(title) || d.title,
     author: author || d.author,
     note: note || d.note,
-    text: tidyText(fixSplitWords(removeSyllableHyphens(normalizeChordTags(d.text)))),
+    text: f.text,
   };
+  if (f.mismatch.length) out.warnings = [verseWarning(f)];
+  return out;
+}
+
+/** Upozornění, že akordy ve slokách jsou jen přenesené z 1. sloky a sloky se od ní liší. */
+export function verseWarning(f) {
+  const n = f.mismatch;
+  return `Akordy ve ${n.length === 1 ? 'sloce' : 'slokách'} ${n.join(', ')} jsou přenesené z ${f.ref}. sloky, ale ${n.length === 1 ? 'sloka se liší' : 'sloky se liší'} počtem řádků nebo slabik. Zkontroluj je.`;
 }
 
 const DIRECTIVE = /^\s*\{\s*([^{}:]+?)\s*(?::\s*(.*?))?\s*\}\s*$/;
