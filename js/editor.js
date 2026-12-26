@@ -3,7 +3,7 @@ import { S, go, back, songById } from './state.js';
 import { db, uid } from './db.js';
 import { $, $$, toast, confirmDialog, progressOverlay, selectFolderOptions, icon } from './ui.js';
 import { esc, renderSongHTML } from './render.js';
-import { parseSong, guessNotation, guessTitle, makeChordFormatter, songKey } from './songtext.js';
+import { parseSong, guessNotation, guessTitle, titleFromLyrics, makeChordFormatter, songKey } from './songtext.js';
 import { parseKey, keyToString } from './music.js';
 import { imageToCanvas, checkNetwork, rotateCanvas, readCanvas, canvasToBlob } from './importers.js';
 import { aiConfig, aiChain } from './settings.js';
@@ -100,7 +100,7 @@ export function viewEditor(route) {
     const notation = m === 'auto' ? guessNotation(text, S.settings.defaultSrcNotation) : m;
     const keyStr = $('#f-key').value.trim();
     if (keyStr && !parseKey(keyStr, notation)) { toast('Tónině „' + keyStr + '“ nerozumím. Zkus třeba Am, C, F#m, Bb…', 4500); $('#f-key').focus(); return; }
-    const title = $('#f-title').value.trim() || dir.title || guessTitle(text) || 'Bez názvu';
+    const title = $('#f-title').value.trim() || dir.title || guessTitle(text) || titleFromLyrics(text) || 'Bez názvu';
     const song = existing || { id: uid(), created: Date.now() };
     Object.assign(song, {
       title,

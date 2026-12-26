@@ -1,6 +1,6 @@
 // Import písní: TXT / ChordPro, Word (.docx), PDF, fotky (OCR offline nebo AI).
 import { layoutToText } from './layout.js';
-import { guessTitle } from './songtext.js';
+import { guessTitle, titleFromLyrics } from './songtext.js';
 import { BOOK_PROMPT, BOOK_SCHEMA, parseBookPage } from './songbook.js';
 import { AI_PROMPT, extractDirectives, parseAiResult, explainAiError, openaiText, geminiText, filterOpenAiModels, filterGeminiModels, retryWaitSeconds, isQuotaMessage, providerLabel } from './aiparse.js';
 import { aiConfig, aiChain } from './settings.js';
@@ -165,7 +165,9 @@ async function readError(res, provider) {
   e.status = status;
   e.provider = provider;
   e.wait = retryWaitSeconds(msg) ?? (isFinite(delay) ? delay : null);
-  e.quota = status === 402 || (status === 429 && (isQuotaMessage(msg) || (e.wait ?? 0) > 120));
+  // Čekání do 2 minut (např. minutový limit zdarma u Gemini) se přečká a zkusí znovu; na delší čekání nebo vyčerpaný kredit se nečeká.
+  // Když čekání neznáme a hláška mluví o kvótě, bereme to jako vyčerpanou kvótu.
+  e.quota = status === 402 || (status === 429 && (e.wait != null ? e.wait > MAX_WAIT_S : isQuotaMessage(msg)));
   // krátké čekání má smysl zopakovat; vyčerpaný kredit nebo čekání na hodiny ne
   e.retryable = (status === 429 && !e.quota) || status >= 500;
   return e;
@@ -184,6 +186,7 @@ async function netFetch(url, init, provider) {
 }
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
+const MAX_WAIT_S = 120; // nejdelší čekání na uvolnění limitu, které se vyplatí přečkat
 
 /** Jedno volání jednoho poskytovatele. `datas` jsou už zmenšené JPEG v base64. */
 async function callProvider({ provider, key, model }, datas, { prompt, schema, schemaName, signal }) {
@@ -249,7 +252,7 @@ async function callProvider({ provider, key, model }, datas, { prompt, schema, s
 
 const cooldown = new Map(); // poskytovatel -> do kdy (ms) ho přeskakovat
 export const aiUsage = {}; // poskytovatel -> kolik volání skončilo úspěchem (od posledního resetu)
-export const resetAiUsage = () => { for (const k of Object.keys(aiUsage)) delete aiUsage[k]; cooldown.clear(); };
+export const resetAiUsage = () => { for (const k of Object.keys(aiUsage)) delete aiUsage[k]; cooldown.clear(); gate.clear(); aiWaiting.until = 0; };
 
 /** Dá se po téhle chybě zkusit jiná AI? (limit, kredit, klíč, model, výpadek, zablokovaný výstup; ne offline.) */
 export const canFallback = (e) => !!e && !(e.name === 'AbortError') && (e.fallback === true || [401, 402, 403, 404, 429].includes(e.status) || e.status >= 500);
@@ -285,7 +288,7 @@ async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 's
     try {
       // přetížení služby (5xx) a výpadek sítě se zkouší znovu i u hlavní AI, ať se kvůli chvilkové chybě zbytečně nepřepíná;
       // kvůli limitu (429) se při dostupné záloze nečeká, rovnou se přepne
-      const out = await withRetry(() => callProvider(cfg, datas, { prompt, schema, schemaName, signal }), { signal, tries: 4, rateRetry: last });
+      const out = await withRetry(() => callProvider(cfg, datas, { prompt, schema, schemaName, signal }), { signal, tries: 4, rateRetry: last, provider: cfg.provider });
       aiUsage[cfg.provider] = (aiUsage[cfg.provider] || 0) + 1;
       return out;
     } catch (e) {
@@ -303,16 +306,43 @@ async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 's
   }
 }
 
-/** Zopakuje volání při přetížení služby nebo výpadku sítě (429 s krátkým čekáním, 5xx, spojení). */
-async function withRetry(fn, { tries = 4, signal, rateRetry = true } = {}) {
-  for (let i = 0; ; i++) {
+// Sdílená pauza: když jedna strana narazí na limit, počkají i ostatní (jinak by se limit hned znovu vyčerpal)
+const gate = new Map(); // poskytovatel -> do kdy (ms) se nevolá
+/** Co teď aplikace čeká (pro lištu při čtení zpěvníku): { provider, until } */
+export const aiWaiting = { provider: '', until: 0 };
+
+async function gateWait(provider, signal) {
+  for (;;) {
+    const left = (gate.get(provider) || 0) - Date.now();
+    if (left <= 0) return;
+    aiWaiting.provider = provider;
+    aiWaiting.until = gate.get(provider);
+    if (signal?.aborted) throw new DOMException('Zrušeno', 'AbortError');
+    await new Promise((r) => setTimeout(r, Math.min(left, 500)));
+  }
+}
+
+/**
+ * Zopakuje volání při přetížení služby, výpadku sítě a krátkém limitu (429 s čekáním do 2 minut).
+ * Čekání na limit se řídí společnou pauzou (gate), na přetížení (5xx) se čeká 2,5 s, 7 s a 16 s.
+ */
+async function withRetry(fn, { tries = 4, signal, rateRetry = true, provider = '' } = {}) {
+  let fails = 0;
+  let rateWaits = 0;
+  for (;;) {
     try {
+      await gateWait(provider, signal);
       return await fn();
     } catch (e) {
       const rate = e?.status === 429;
-      if (signal?.aborted || e?.name === 'AbortError' || !e?.retryable || (rate && !rateRetry) || i >= tries - 1) throw e;
-      const wait = rate && e.wait != null ? Math.min(e.wait + 1, 60) * 1000 : [2500, 7000, 16000][i] ?? 16000;
-      await new Promise((r) => setTimeout(r, wait));
+      if (signal?.aborted || e?.name === 'AbortError' || !e?.retryable || (rate && !rateRetry)) throw e;
+      if (rate) {
+        if (++rateWaits > 8) throw e; // limit se pořád vyčerpává: radši to vzdát, než čekat donekonečna
+        gate.set(provider, Math.max(gate.get(provider) || 0, Date.now() + Math.min((e.wait ?? 15) + 1, MAX_WAIT_S + 1) * 1000));
+      } else {
+        if (++fails >= tries) throw e;
+        await new Promise((r) => setTimeout(r, [2500, 7000, 16000][fails - 1] ?? 16000));
+      }
     }
   }
 }
@@ -324,6 +354,7 @@ export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
   const raw = await aiCall(canvasOrBlobs, settings, { prompt: AI_PROMPT, schema: SONG_SCHEMA, signal });
   const r = parseAiResult(raw);
   if (!r.text.trim()) throw new Error('AI nevrátila žádný text. Zkus to znovu, případně s lépe nasvícenou fotkou.');
+  if (!r.title) r.title = titleFromLyrics(r.text);
   return r;
 }
 
@@ -499,6 +530,6 @@ export async function importFile(file, { notation = 'cz', onProgress, settings =
   // řádky typu {title: Název} (ChordPro, někdy je napíše i AI) patří do polí, ne do textu
   const dir = extractDirectives(text);
   text = dir.text;
-  const title = meta?.title || dir.title || guessTitle(text) || name.replace(/\.[^.]+$/, '');
+  const title = meta?.title || dir.title || guessTitle(text) || titleFromLyrics(text) || name.replace(/\.[^.]+$/, '');
   return { text, title, artist: meta?.author || dir.author || '', note: meta?.note || dir.note || '', via, warnings };
 }

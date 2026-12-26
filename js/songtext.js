@@ -180,6 +180,49 @@ export function makeChordFormatter(view) {
 }
 
 /** Hádá název z prvního řádku (krátký řádek bez akordů). */
+const DANGLING = new Set(['a', 'i', 'k', 'o', 's', 'u', 'v', 'z', 'na', 'do', 've', 'ze', 'se', 'si', 'že', 'by', 'to', 'co', 'jak', 'kde', 'když', 'než', 'ale', 'nebo', 'pro', 'za', 'od', 'po', 'při', 'před', 'nad', 'pod', 'mezi', 'můj', 'moje', 'tvůj', 'tvoje', 'náš', 'váš', 'ten', 'ta', 'tvé', 'mé']);
+
+/**
+ * Název písně z prvních slov textu, když ho píseň nemá (3 až 5 slov, zakončené tam, kde to dává smysl):
+ * zastaví se u čárky, tečky apod., nenechá viset spojku nebo předložku na konci. Slova psaná velkými písmeny
+ * na začátku řádku (typicky nadpis vytištěný přímo u not, "ROK ZA ROKEM, roky léta jdou") se vezmou celá.
+ * Akordy, čísla slok a řádky jako "1. sloka" nebo "Refrén" se přeskočí.
+ */
+export function titleFromLyrics(text, { max = 5, min = 3 } = {}) {
+  let first = '';
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const l = raw.replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!l || isSection(raw) || isSection(l)) continue;
+    if (chordTokens(l)) continue; // řádek jen s akordy
+    first = l.replace(/^\s*\d+\s*[.):]\s*/, '').replace(/^[\s"„“‚'()–—-]+/, '');
+    if (first) break;
+  }
+  if (!first) return '';
+  const words = first.split(' ').filter(Boolean);
+  const bare = (w) => w.replace(/[^\p{L}]/gu, '');
+  const isUp = (w) => { const b = bare(w); return b.length >= 1 && b === b.toUpperCase() && b !== b.toLowerCase(); };
+  const endsPhrase = (w) => /[,;:.!?…]$/.test(w);
+  let take;
+  // 1) nadpis velkými písmeny na začátku řádku
+  let run = 0;
+  while (run < words.length && run < 8 && isUp(words[run])) run++;
+  if (run >= 2 && words.slice(0, run).map(bare).join('').length >= 5) take = words.slice(0, run);
+  else {
+    // 2) do první čárky/tečky, pokud je to po 3. až 5. slově; jinak prvních 5 slov a bez visící spojky nebo předložky
+    let cut = -1;
+    for (let i = 0; i < Math.min(words.length, max); i++) if (endsPhrase(words[i]) && i + 1 >= min) { cut = i + 1; break; }
+    take = words.slice(0, cut > 0 ? cut : Math.min(words.length, max));
+    if (cut < 0 && words.length > max) {
+      while (take.length > min && DANGLING.has(bare(take[take.length - 1]).toLowerCase())) take.pop();
+    }
+  }
+  let t = take.join(' ').replace(/[\s,;:.!?…–—\-"„“”‚'()]+$/u, '').replace(/^[\s"„“‚'()]+/u, '').trim();
+  if (!bare(t)) return '';
+  const letters = bare(t);
+  if (letters.length >= 3 && letters === letters.toUpperCase()) t = t.toLowerCase();
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 export function guessTitle(text) {
   const lines = String(text || '').split(/\r?\n/);
   for (const l of lines) {

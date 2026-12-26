@@ -3,7 +3,8 @@
 /** Pravidla pro zápis textu, společná pro jednu písničku i celý zpěvník. */
 export const TEXT_RULES = `FORMÁT TEXTU (velmi důležité)
 - Akordy piš přímo do řádku se slovy, v hranatých závorkách, těsně PŘED slabiku, nad kterou akord stojí na stránce: "[C6]Ty [Cmaj7]jsi, Bože věrný". Žádné zarovnávání mezerami a žádné samostatné řádky s akordy nad textem. Akord může být i uprostřed slova: "Bo[Am]že".
-- Akordy přepiš přesně, jak jsou napsané (Bmi, D/F#, (D), H, B, C6, F#°). Nic netransponuj a nepřepisuj do jiného zápisu. Jediná výjimka: v českých zpěvnících se moll často píše malým písmenem (a, e, fis, h, dmi, ami). Takový akord přepiš velkým písmenem s koncovkou mi: Ami, Emi, F#mi, Hmi, Dmi.
+- Akordy přepiš přesně, jak jsou napsané (Bmi, D/F#, H, B, C6, F#°). Nic netransponuj a nepřepisuj do jiného zápisu. Jediná výjimka: v českých zpěvnících se moll často píše malým písmenem (a, e, fis, h, dmi, ami). Takový akord přepiš velkým písmenem s koncovkou mi: Ami, Emi, F#mi, Hmi, Dmi.
+- Akord v kulatých závorkách, např. (g) nebo (D), je volitelný. Závorky nepiš, zapiš jen samotný akord, tedy (g) jako [Gmi] a (D) jako [D].
 - Akordy bez slov (předehra, mezihra, dohra) napiš na samostatný řádek jen jako akordy: "[Am] [G] [F]".
 - Slova přepiš česky, s diakritikou, nic nepřidávej a nevynechávej. Co je nečitelné, nahraď znakem ?.
 - Mezery: mezera patří jen MEZI slova, nikdy doprostřed slova. Text v notách bývá pod notami roztažený s velkými mezerami, ale to nejsou mezery mezi slovy. Slova poznáš podle významu: "sil-něj-ší" je "silnější", "j e" je "je", nikdy "siln ější" ani "j e".
@@ -13,7 +14,10 @@ SLOKY
 - Číslo na začátku řádku textu (1., 2., 3.) je číslo sloky. Pod jednou osnovou bývá víc řádků textu pod sebou (1., 2.): jsou to různé sloky zpívané na stejnou melodii.
 - Každou sloku vypiš celou a vcelku. Před ni dej samostatný řádek "1. sloka", "2. sloka" atd. Teprve po konci celé 1. sloky následuje 2. sloka. Řádky různých slok nikdy nestřídej.
 - Sloka často pokračuje na další osnově. Když mezi osnovami není značka opakování, text sloky pokračuje, i když je u dalšího řádku znovu číslo sloky. Například řádek "1." na druhé osnově je pokračování 1. sloky.
-- Akordy napiš u každé sloky znovu. Ve 2. sloce patří akord nad slabiku, která stojí ve stejném místě osnovy (pod stejnou notou) jako v 1. sloce.
+- Akordy musí být nad KAŽDOU slokou, ne jen nad první. Akordy sloky 1 u sloky 2 a dalších nevynechávej.
+- Sloky vytištěné pod notami (1., 2., 3. pod sebou pod jednou osnovou): akord patří před slabiku, která ve sloce stojí pod stejným místem osnovy (pod stejnou notou nebo dobou) jako v 1. sloce. Když má sloka jiný počet slabik, akord posuň na slabiku, která v této sloce vychází na stejné místo melodie.
+- Sloky vytištěné mimo notový zápis (obyčejný text bez akordů, např. nad nebo pod osnovami): doplň jim akordy podle sloky z notového zápisu, řádek po řádku. Stejný řádek melodie dostane stejné akordy v témže pořadí. Akord vlož před slabiku, na které se harmonie mění (nejčastěji začátek řádku nebo začátek fráze), počítej slabiky. Počet řádků a slova sloky neměň, přidej jen akordy.
+- Když si u sloky mimo noty nejsi jistý, kam akordy patří, dej je alespoň na začátky řádků, nevynechávej je.
 - Refrén (Ref.) napiš pod samostatný řádek "Refrén". Podobně Předehra, Mezihra, Bridge, Dohra. Části odděl prázdným řádkem.
 - Úsek označený jako opakovaný (|: :|, 1. a 2. závorka, D.C., "x2") napiš jen jednou, bez značek opakování.
 
@@ -28,7 +32,7 @@ export const AI_PROMPT = `Na fotce nebo skenu je písnička s akordy. Stránka m
 Vrať přesně jeden JSON objekt a nic dalšího:
 {"title": "", "author": "", "note": "", "text": ""}
 
-title: Název písničky, nejvýraznější (největší) nápis nahoře. Jen název, bez závorek, bez autora. Když ho nepoznáš, "".
+title: Název písničky, nejvýraznější (největší) nápis nahoře. Jen název, bez závorek, bez autora. Když ho nepoznáš, "". Když je název vytištěný přímo jako první slova prvního řádku textu u not (často velkými písmeny), nech title prázdné a ta slova ponech v textu. Název z prvních slov doplní aplikace sama.
 author: Autor nebo interpret, jen pokud je na stránce uvedený. Nic nehledej na internetu a nic si nedomýšlej, jinak "".
 note: Kapodastr, ladění nebo tempo, pokud jsou na stránce (např. "Capo 2"). Jinak "". Kapodastr nikdy nezapočítávej do akordů.
 text: Samotná písnička, řádky odděluj znakem nového řádku.
@@ -92,9 +96,28 @@ export function fixSplitWords(text) {
   }).join('\n');
 }
 
-/** Úklid textu písně od AI (pomlčky ve slovech, rozdělená slova, mezery na koncích). */
+const ACCID = { is: '#', es: 'b', s: 'b', '#': '#', b: 'b' };
+
+/**
+ * Úprava akordových značek [..] od AI: kulaté závorky kolem volitelného akordu se zahodí ([(g)] → [Gmi])
+ * a malé písmeno (české moll: e, fis, dmi) se převede na Emi, F#mi, Dmi.
+ */
+export function normalizeChordTags(text) {
+  return String(text).replace(/\[([^\]\n]*)\]/g, (all, inner) => {
+    let t = inner.trim();
+    if (/^\(\s*[^()]+\s*\)$/.test(t)) t = t.slice(1, -1).trim();
+    const m = /^([a-h])(is|es|s|#|b)?(mi|m)?(\d{0,2})(\/[A-Ha-h][#b]?)?$/.exec(t);
+    if (m && !(m[1] === 'b' && m[2] && !m[3])) {
+      const root = m[1].toUpperCase() + (m[2] ? ACCID[m[2]] : '');
+      return `[${root}${m[3] ? 'mi' : 'mi'}${m[4]}${m[5] || ''}]`;
+    }
+    return t === inner ? all : `[${t}]`;
+  });
+}
+
+/** Úklid textu písně od AI (pomlčky ve slovech, rozdělená slova, mezery na koncích, akordy v závorkách). */
 export function cleanAiText(text) {
-  return tidyText(fixSplitWords(removeSyllableHyphens(String(text ?? ''))));
+  return tidyText(fixSplitWords(removeSyllableHyphens(normalizeChordTags(String(text ?? '')))));
 }
 
 /** Společný úklid: direktivy {title: …}, pomlčky ve slovech, mezery. Hodnoty z polí mají přednost před direktivami. */
@@ -104,7 +127,7 @@ function finish({ title = '', author = '', note = '', text = '' }) {
     title: cleanTitle(title) || d.title,
     author: author || d.author,
     note: note || d.note,
-    text: tidyText(fixSplitWords(removeSyllableHyphens(d.text))),
+    text: tidyText(fixSplitWords(removeSyllableHyphens(normalizeChordTags(d.text)))),
   };
 }
 

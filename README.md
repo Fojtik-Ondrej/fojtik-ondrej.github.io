@@ -106,6 +106,13 @@ Testy pro vývoj: `node --test tests/*.test.mjs` (ve vývojové kopii, nejsou so
 - Čtení běží, dokud je aplikace spuštěná, i když přepneš do jiné aplikace. Android ale může Chrome po delší době v pozadí uspat nebo vypnout. Rozečtená PDF a průběh se proto ukládají do telefonu: když se čtení přeruší, lišta při dalším otevření nabídne **Pokračovat** od místa, kde skončilo, bez nového výběru souboru.
 - Záruku „poběží celou noc se zhasnutým displejem“ webová aplikace dát nemůže. Nejjistější je nechat telefon na Wi-Fi, zapnutý a aplikaci otevřenou.
 
+## Co je nového ve verzi 1.5
+
+- **Krátký limit se přečká sám.** Když AI napíše „limit vyčerpán, zkus za 47 s“, aplikace počká a pokračuje sama. Platí to pro čekání do 2 minut (typicky minutový limit zdarma u Gemini). V horní liště pak vidíš „Čekám na limit Gemini (ještě N s)“. Delší čekání (hodiny, dny, došly kredity) čtení jako dřív zastaví, uloží, co stihlo, a nabídne pokračování nebo přepnutí na další AI.
+- **Písně bez názvu.** Když píseň nemá název (nebo je název vytištěný jen jako první slova prvního řádku), aplikace jako název použije první 3 až 5 slov textu podle smyslu, např. „Rok za rokem“. Takový název nemá značku ke kontrole, jde to přepsat v editoru.
+- **Akordy nad každou slokou.** AI má akordy psát nad všechny sloky. Sloky mimo notový záznam (jen text) se pokusí doplnit podle sloky z not. Doplněné akordy jsou odhad, proto je v písni poznámka ke kontrole. Když sloka přesto zůstane bez akordů, dostane píseň značku „Ve sloce N chybí akordy“.
+- **Akord v závorce je volitelný.** `(g)` se zapíše jako `Gmi`, `(D)` jako `D`. Malé písmeno znamená moll.
+
 ## Co je nového ve verzi 1.4
 
 - Čtení zpěvníku běží na pozadí: lišta nahoře s procenty a křížkem, aplikace jde mezitím používat, po dokončení oznámení, po přerušení nabídka pokračování (viz „Čtení na pozadí“).

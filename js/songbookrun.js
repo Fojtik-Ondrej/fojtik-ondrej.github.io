@@ -4,12 +4,12 @@ import { db, uid } from './db.js';
 import { $, toast, openSheet, closeSheet, confirmDialog, selectFolderOptions } from './ui.js';
 import { showJobBar, hideJobBar, jobBarKind, askNotifyPermission, notifyAway } from './jobs.js';
 import { esc } from './render.js';
-import { openPdfDoc, aiReadBookPage, checkNetwork, aiUsage, resetAiUsage } from './importers.js';
+import { openPdfDoc, aiReadBookPage, checkNetwork, aiUsage, resetAiUsage, aiWaiting } from './importers.js';
 import { removeRedInk } from './redink.js';
 import { aiConfig, aiChain } from './settings.js';
 import { providerLabel } from './aiparse.js';
 import { BookMerger, parsePageSpec } from './songbook.js';
-import { guessNotation, guessTitle } from './songtext.js';
+import { guessNotation, titleFromLyrics } from './songtext.js';
 
 const bookId = (f) => `${f.size}:${f.name || 'zpevnik.pdf'}`;
 const PKEY = 'zpevnik.books.v1';
@@ -158,9 +158,15 @@ async function runBook({ file, pdf, pages, folderId }) {
     const el = (Date.now() - t0) / 1000;
     const left = done >= 2 ? Math.round(((el / done) * (pages.length - done)) / 60) : null;
     if (ctrl.userCancelled) return;
+    const wait = Math.ceil((aiWaiting.until - Date.now()) / 1000);
+    if (wait > 0) {
+      showJobBar({ kind: 'run', text: `Čekám na limit ${providerLabel(aiWaiting.provider)} (ještě ${wait} s), pak pokračuji · ${done} z ${pages.length} stran`, frac: done / pages.length }, onBar);
+      return;
+    }
     showJobBar({ kind: 'run', text: `${barText(done, pages.length, saved.length)}${left !== null && left >= 1 ? ` · ~${left} min` : ''}${Object.keys(aiUsage).length > 1 ? ` · ${usageText()}` : ''}`, frac: done / pages.length }, onBar);
   };
   showJobBar({ kind: 'run', text: 'Čtu zpěvník: začínám…', frac: 0 }, onBar);
+  const ticker = setInterval(status, 1000); // odpočet při čekání na limit
 
   // displej zůstane svítit jen když je aplikace vidět; po návratu se zámek znovu vyžádá
   let wake = null;
@@ -171,7 +177,7 @@ async function runBook({ file, pdf, pages, folderId }) {
 
   const commit = async (list) => {
     for (const s of list) {
-      const title = s.title || guessTitle(s.text) || 'Bez názvu';
+      const title = s.title || titleFromLyrics(s.text) || 'Bez názvu';
       const review = s.review.join(' ');
       const old = s.number ? existing.get(s.number) : null;
       if (old && !old.review) { skipped++; continue; } // už uloženo a zkontrolováno: nepřepisovat
@@ -250,6 +256,7 @@ async function runBook({ file, pdf, pages, folderId }) {
     crash = e;
   }
   ctrl.finished = true;
+  clearInterval(ticker);
   active = null;
   document.removeEventListener('visibilitychange', onVis);
   try { await wake?.release(); } catch { /* nevadí */ }

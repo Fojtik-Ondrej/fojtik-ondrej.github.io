@@ -1,6 +1,7 @@
 // Import celého zpěvníku: prompt pro jednu stranu, rozbor odpovědi a sloučení písní přes strany.
 // Bez závislostí na prohlížeči (běží i v Node – testy).
 import { TEXT_RULES, cleanAiText } from './aiparse.js';
+import { titleFromLyrics } from './songtext.js';
 
 export const BOOK_PROMPT = `Toto je jedna strana ze zpěvníku s písničkami a akordy. Strana může být otočená. Na straně může být víc písniček, písnička může začínat nebo končit uprostřed strany nebo pokračovat na další straně. Strana může být také obsah zpěvníku, předmluva nebo prázdná.
 
@@ -11,13 +12,13 @@ kind: "contents", když je strana obsah zpěvníku (seznam čísel a názvů pí
 contents: jen u kind "contents": každá položka seznamu, number je číslo písně (jen číslice), title je název bez čísla. Jinak prázdné pole.
 songs: písně na straně v pořadí shora dolů (u dvou sloupců nejdřív levý, pak pravý). Jen u kind "songs", jinak prázdné pole.
 number: číslo písně u jejího názvu, jen číslice ("47"). Když číslo u písně není, "".
-title: název písně tak, jak je na straně napsaný, ale BEZ čísla písně. Číslo nikdy nepiš do názvu. Když na straně žádný název není (stojí tam jen číslo), napiš "". Název nikdy nevymýšlej z prvního řádku textu.
+title: název písně tak, jak je na straně napsaný, ale BEZ čísla písně. Číslo nikdy nepiš do názvu. Když na straně žádný název není (stojí tam jen číslo), napiš ""; název z prvních slov textu doplní aplikace sama. Když je název vytištěný přímo jako první slova prvního řádku textu u not (často velkými písmeny, např. "ROK ZA ROKEM, roky, léta jdou"), nech title prázdné a ta slova ponech v textu.
 author: autor nebo interpret, jen pokud je uvedený, jinak "". Nic nehledej na internetu.
 note: kapodastr, ladění, tempo nebo jiná poznámka (např. "Capo 2", "Bez druhé sloky"), jinak "".
 text: samotná písnička, řádky odděluj znakem nového řádku. Číslo písně a název do textu nepiš.
 continues_previous: true, když část na začátku strany je pokračováním písně z předchozí strany (nahoře není číslo ani název a text navazuje).
 continues_next: true, když píseň na konci strany zjevně pokračuje na další straně.
-unsure: krátce česky, v čem si nejsi jistý (nečitelné místo, nejasná hranice mezi písněmi, nejasné číslo nebo název). Když jsi si jistý, "".
+unsure: krátce česky, v čem si nejsi jistý (nečitelné místo, nejasná hranice mezi písněmi, nejasné číslo nebo název). Když jsi sloce mimo notový zápis doplnil akordy podle jiné sloky, napiš např. "Akordy ve 3. sloce doplněny odhadem". Když jsi si jistý, "".
 
 ${TEXT_RULES}`;
 
@@ -47,6 +48,23 @@ export const BOOK_SCHEMA = {
 };
 
 // ---------- pomocné funkce ----------
+
+/** Čísla slok ("1. sloka", "2. sloka"), které nemají žádný akord, když je aspoň jedna jiná sloka s akordy má. */
+export function sectionsWithoutChords(text) {
+  const parts = [];
+  let cur = null;
+  for (const line of String(text || '').split('\n')) {
+    const m = /^\s*(\d+)\s*\.\s*sloka\s*$/i.exec(line);
+    if (m) { cur = { n: m[1], chords: false, words: false }; parts.push(cur); continue; }
+    if (!cur) continue;
+    if (/^\s*(refr[eé]n|ref\.?|předehra|mezihra|dohra|bridge)\s*:?\s*$/i.test(line)) { cur = null; continue; }
+    if (/\[[^\]]+\]/.test(line)) cur.chords = true;
+    if (line.replace(/\[[^\]]*\]/g, '').trim()) cur.words = true;
+  }
+  const real = parts.filter((p) => p.words);
+  if (real.length < 2 || !real.some((p) => p.chords)) return [];
+  return real.filter((p) => !p.chords).map((p) => p.n);
+}
 
 /** Číslo písně jako řetězec číslic ("047" → "47"), jinak "". */
 export function cleanNumber(n) {
@@ -208,8 +226,10 @@ export class BookMerger {
     } else if (page) {
       s.title = page;
     } else {
-      s.title = '';
-      s.review.push('Název nenalezen.');
+      // píseň název nemá: vezmou se první 3 až 5 slov textu (bez značky ke kontrole, je to záměr)
+      s.title = titleFromLyrics(s.text);
+      s.titleDerived = !!s.title;
+      if (!s.title) s.review.push('Název nenalezen.');
     }
   }
 
@@ -219,6 +239,8 @@ export class BookMerger {
     if (s.text.split('\n').filter((l) => l.trim()).length < 2) s.review.push('Velmi krátký text.');
     if (!/\[[^\]]+\]/.test(s.text)) s.review.push('Nenašly se žádné akordy.');
     if (/\?/.test(s.text.replace(/\[[^\]]*\]/g, ''))) s.review.push('V textu je nečitelné místo (?).');
+    const bare = sectionsWithoutChords(s.text);
+    if (bare.length) s.review.push(`Ve ${bare.length === 1 ? 'sloce' : 'slokách'} ${bare.join(', ')} chybí akordy.`);
     s.review = [...new Set(s.review)];
   }
 
