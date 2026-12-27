@@ -4,6 +4,15 @@ import { fillVerseChords } from './verses.js';
 /** Pravidla pro zápis textu, společná pro jednu písničku i celý zpěvník. */
 export const TEXT_RULES = `FORMÁT TEXTU (velmi důležité)
 - Akordy piš přímo do řádku se slovy, v hranatých závorkách, těsně PŘED slabiku, nad kterou akord stojí na stránce: "[C6]Ty [Cmaj7]jsi, Bože věrný". Žádné zarovnávání mezerami a žádné samostatné řádky s akordy nad textem. Akord může být i uprostřed slova: "Bo[Am]že".
+
+UMÍSTĚNÍ AKORDŮ (nejčastější chyba, buď velmi pečlivý)
+- Notovou stránku zpracuj osnovu po osnově, shora dolů. U každé osnovy nejdřív najdi VŠECHNY akordové značky nad ní (zleva doprava), pak řádek textu přímo pod touto osnovou. Každý akord přiřaď slabice podle svislé čáry: spusť z akordu kolmici dolů (rovnoběžně s okrajem stránky). Slabika, kterou kolmice protne, je ta, před kterou akord napíšeš.
+- Akordy nad osnovou patří textu POD touto osnovou. Značka úplně na začátku osnovy (těsně nad levým okrajem, tedy pod řádkem textu předchozí osnovy) patří k NÁSLEDUJÍCÍMU řádku textu, nikdy ne na konec předchozího.
+- Jedna osnova je jeden řádek textu. Řádky osnov nespojuj do jednoho a nezalamuj jeden řádek na dva.
+- Žádný akord nevynechej a žádný nepřidej. Počet akordů v řádku musí odpovídat počtu značek nad jeho osnovou, opakované značky se počítají zvlášť ("D G D G" jsou čtyři akordy).
+- Když pod akordem žádná slabika nestojí (pauza, mezihra, dlouhá nota bez textu, konec osnovy), napiš ho na konec řádku téže osnovy, ne na jiný řádek: "bojujte dál, [A7]".
+- Akord patří přesně na tu slabiku, nad kterou stojí, ne automaticky na začátek slova: "Hos[A6]po[H7]din", když jsou značky nad slabikami "po" a "din".
+- Značky nad osnovou, které nejsou akordy (číslo taktu, 1. a 2. závorka, D.S., Fine, tempo), mezi akordy nepiš.
 - Akordy přepiš přesně, jak jsou napsané (Bmi, D/F#, H, B, C6, F#°). Nic netransponuj a nepřepisuj do jiného zápisu. Jediná výjimka: v českých zpěvnících se moll často píše malým písmenem (a, e, fis, h, dmi, ami). Takový akord přepiš velkým písmenem s koncovkou mi: Ami, Emi, F#mi, Hmi, Dmi. Velké písmeno je dur: Fis je F#, Cis je C#, Es je Eb, As je Ab (nikdy F#mi).
 - Akord v kulatých závorkách, např. (g) nebo (D), je volitelný. Závorky nepiš, zapiš jen samotný akord, tedy (g) jako [Gmi] a (D) jako [D].
 - Akordy bez slov (předehra, mezihra, dohra) napiš na samostatný řádek jen jako akordy: "[Am] [G] [F]".
@@ -30,12 +39,13 @@ CO VYNECHAT
 export const AI_PROMPT = `Na fotce nebo skenu je písnička s akordy. Stránka může být otočená a může být notový zápis s akordovými značkami. Vytáhni z ní jen to, co potřebuje kytarista při zpěvu, a vrať to jako JSON.
 
 Vrať přesně jeden JSON objekt a nic dalšího:
-{"title": "", "author": "", "note": "", "text": ""}
+{"title": "", "author": "", "note": "", "staves": [""], "text": ""}
 
 title: Název písničky, nejvýraznější (největší) nápis nahoře. Jen název, bez závorek, bez autora. Když ho nepoznáš, "". Když je název vytištěný přímo jako první slova prvního řádku textu u not (často velkými písmeny), nech title prázdné a ta slova ponech v textu. Název z prvních slov doplní aplikace sama.
 author: Autor nebo interpret, jen pokud je na stránce uvedený. Nic nehledej na internetu a nic si nedomýšlej, jinak "".
 note: Kapodastr, ladění nebo tempo, pokud jsou na stránce (např. "Capo 2"). Jinak "". Kapodastr nikdy nezapočítávej do akordů.
-text: Samotná písnička, řádky odděluj znakem nového řádku.
+staves: Pracovní výpis PŘED textem, jeden řetězec na každou osnovu shora dolů: nejdřív všechny akordové značky nad touto osnovou zleva doprava, pak znak | a první dvě slova textu pod ní, např. "D G D G | Bojujte, bojujte". Osnova bez akordů: "| první slova". Podle tohoto výpisu pak napiš text. Když na stránce nejsou noty ani akordy nad textem, vrať prázdné pole.
+text: Samotná písnička, řádky odděluj znakem nového řádku. Akordy v textu musí přesně odpovídat výpisu staves.
 
 ${TEXT_RULES}`;
 
@@ -55,7 +65,7 @@ export function parseAiResult(raw) {
     // AI neposlala JSON: bereme celou odpověď jako text písničky
     return { ...finish({ text: s }), plain: true };
   }
-  return finish({ title: str(obj.title), author: str(obj.author ?? obj.artist), note: str(obj.note), text: obj.text });
+  return finish({ title: str(obj.title), author: str(obj.author ?? obj.artist), note: str(obj.note), text: obj.text, staves: obj.staves });
 }
 
 const VALID1 = new Set(['a', 'i', 'k', 'o', 'ó', 's', 'u', 'v', 'z']); // jednopísmenná česká slova
@@ -120,21 +130,51 @@ export function normalizeChordTags(text) {
 
 /** Úklid textu písně od AI (pomlčky ve slovech, rozdělená slova, mezery na koncích, akordy v závorkách). */
 export function cleanAiText(text) {
-  return tidyText(fixSplitWords(removeSyllableHyphens(normalizeChordTags(String(text ?? '')))));
+  return tidyText(fixSplitWords(removeSyllableHyphens(fixCaronApostrophes(normalizeChordTags(String(text ?? ''))))));
 }
 
 /** Společný úklid: direktivy {title: …}, pomlčky ve slovech, mezery. Hodnoty z polí mají přednost před direktivami. */
-function finish({ title = '', author = '', note = '', text = '' }) {
+function finish({ staves = null, title = '', author = '', note = '', text = '' }) {
   const d = extractDirectives(text);
-  const f = fillVerseChords(tidyText(fixSplitWords(removeSyllableHyphens(normalizeChordTags(d.text)))));
+  const cleaned = cleanAiText(d.text);
+  const f = fillVerseChords(cleaned);
   const out = {
     title: cleanTitle(title) || d.title,
     author: author || d.author,
     note: note || d.note,
     text: f.text,
   };
-  if (f.mismatch.length) out.warnings = [verseWarning(f)];
+  const warnings = [];
+  const cr = chordRowsCheck(staves, cleaned);
+  if (cr) warnings.push(cr);
+  if (f.mismatch.length) warnings.push(verseWarning(f));
+  if (warnings.length) out.warnings = warnings;
   return out;
+}
+
+/**
+ * Kontrola proti pracovnímu výpisu "staves": akordy, které AI našla nad osnovami, se porovnají s akordy v textu.
+ * Vrací větu o tom, co chybí nebo přebývá, nebo "" (výpis chybí nebo vše sedí).
+ */
+export function chordRowsCheck(staves, text) {
+  if (!Array.isArray(staves) || !staves.length) return '';
+  const norm = (tok) => normalizeChordTags(`[${tok}]`).slice(1, -1);
+  const want = [];
+  for (const row of staves) {
+    if (typeof row !== 'string') continue;
+    for (const tok of row.split('|')[0].split(/[\s,;]+/)) if (/^\(?[A-Ha-h]/.test(tok) && tok.length <= 12) want.push(norm(tok.replace(/^\(|\)$/g, '')));
+  }
+  if (!want.length) return '';
+  const have = [...String(text).matchAll(/\[([^\]\n]+)\]/g)].map((m) => norm(m[1].trim()));
+  const count = (a) => a.reduce((m, c) => m.set(c, (m.get(c) || 0) + 1), new Map());
+  const w = count(want);
+  const h = count(have);
+  const diff = (a, b) => [...a].flatMap(([c, n]) => Array(Math.max(0, n - (b.get(c) || 0))).fill(c));
+  const missing = diff(w, h);
+  const extra = diff(h, w);
+  if (!missing.length && !extra.length) return '';
+  const part = (l) => l.slice(0, 6).join(', ') + (l.length > 6 ? '…' : '');
+  return `Akordy v textu nesedí s akordy nad notami${missing.length ? ` (chybí: ${part(missing)})` : ''}${extra.length ? ` (navíc: ${part(extra)})` : ''}. Zkontroluj, jestli jsou na správných řádcích.`;
 }
 
 /** Upozornění, že akordy ve slokách jsou jen přenesené z 1. sloky a sloky se od ní liší. */
@@ -189,7 +229,17 @@ function cleanTitle(t) {
  * Platí jen mezi malými písmeny (a případným [akordem] za pomlčkou), tedy "Ježíš-Spasitel" zůstane.
  */
 export function removeSyllableHyphens(text) {
-  return String(text).replace(/(?<=\p{Ll}(?:\[[^\]\n]*\])?)[-‐‑–](?=(?:\[[^\]\n]*\])?\p{Ll})/gu, '');
+  const CH = '(?:\\[[^\\]\\n]*\\]|[-‐‑–])*';
+  // pomlčky (i dvojité) přímo mezi písmeny, případně s akordem uprostřed: "ob-raz", "bojuj--te", "bojuj-[G]-te"
+  let t = String(text).replace(new RegExp(`(?<=\\p{Ll}${CH})[-‐‑–]+(?=${CH}\\p{Ll})`, 'gu'), '');
+  // pomlčka obklopená mezerami, jak je v notách vytištěná ("bojuj - te", "slá- -vu"): spojí se, když je aspoň jedna strana krátká (slabika)
+  t = t.replace(/(\p{Ll}\p{L}*)((?:[ \t]*[-‐‑]+[ \t]*)+)(\p{Ll}\p{L}*)/gu, (m, a, sep, b) => (/[ \t]/.test(sep) && (a.length <= 3 || b.length <= 3) && !(a.length === 1 && b.length === 1) ? a + b : m));
+  return t;
+}
+
+/** Apostrof po d, t, n je v tisku háček: "pohled'te" je "pohleďte", "at'" je "ať". */
+export function fixCaronApostrophes(text) {
+  return String(text).replace(/(?<=\p{L})([dtn])['’´ʼ]/gu, (m, c) => ({ d: 'ď', t: 'ť', n: 'ň' })[c]);
 }
 
 function lenient(s) {

@@ -106,6 +106,13 @@ Testy pro vývoj: `node --test tests/*.test.mjs` (ve vývojové kopii, nejsou so
 - Čtení běží, dokud je aplikace spuštěná, i když přepneš do jiné aplikace. Android ale může Chrome po delší době v pozadí uspat nebo vypnout. Rozečtená PDF a průběh se proto ukládají do telefonu: když se čtení přeruší, lišta při dalším otevření nabídne **Pokračovat** od místa, kde skončilo, bez nového výběru souboru.
 - Záruku „poběží celou noc se zhasnutým displejem“ webová aplikace dát nemůže. Nejjistější je nechat telefon na Wi-Fi, zapnutý a aplikaci otevřenou.
 
+## Co je nového ve verzi 1.7
+
+- **Pečlivější čtení akordů z not.** AI dostala postup osnova po osnově: nejdřív najít všechny akordy nad osnovou, pak přiřadit každý ke slabice podle svislé čáry. Akord úplně na začátku osnovy patří k řádku pod ní, ne k předchozímu. Akord bez slabiky pod sebou (pauza, mezihra) jde na konec řádku téže osnovy. Jedna osnova je jeden řádek.
+- **Kontrola počtu akordů.** AI před textem vypíše akordy každé osnovy zvlášť. Aplikace je porovná s akordy v textu a když něco chybí nebo přebývá, písnička dostane značku ke kontrole („chybí: fis, h, D7“).
+- **Přenos akordů do dalších slok chytřeji.** Když mají sloky stejný počet řádků a podobný počet slabik, jde se po řádcích (začátek řádku k začátku, konec ke konci). Jinak se srovná celá sloka podle poměru slabik. Akord, který stál na začátku slova, se přisadí na nejbližší začátek slova, takže skoro nevznikají akordy uprostřed slov.
+- **Opravené pomlčky a háčky.** „bojuj--te“, „bojuj - te“, „slá- -vu“ a „nepros - te“ se spojí do celých slov. Apostrof z tisku se změní na háček: „pohled'te“ je „pohleďte“, „at'“ je „ať“.
+
 ## Co je nového ve verzi 1.6
 
 - **Smazat složku i s písničkami.** V nabídce složky (tři tečky) je nová položka „Smazat složku i s písničkami“. Smaže i podsložky. Před smazáním ukáže počet písní, u 10 a víc písní se zeptá podruhé. Starší „Smazat složku“ dál přesouvá obsah o úroveň výš. Po smazání zpěvníku se zapomene i průběh jeho čtení, takže ho jde načíst znovu od první strany.

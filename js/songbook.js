@@ -1,13 +1,13 @@
 // Import celého zpěvníku: prompt pro jednu stranu, rozbor odpovědi a sloučení písní přes strany.
 // Bez závislostí na prohlížeči (běží i v Node – testy).
-import { TEXT_RULES, cleanAiText, verseWarning } from './aiparse.js';
+import { TEXT_RULES, cleanAiText, verseWarning, chordRowsCheck } from './aiparse.js';
 import { fillVerseChords } from './verses.js';
 import { titleFromLyrics } from './songtext.js';
 
 export const BOOK_PROMPT = `Toto je jedna strana ze zpěvníku s písničkami a akordy. Strana může být otočená. Na straně může být víc písniček, písnička může začínat nebo končit uprostřed strany nebo pokračovat na další straně. Strana může být také obsah zpěvníku, předmluva nebo prázdná.
 
 Vrať přesně jeden JSON objekt a nic dalšího:
-{"kind": "songs", "contents": [{"number": "", "title": ""}], "songs": [{"number": "", "title": "", "author": "", "note": "", "text": "", "continues_previous": false, "continues_next": false, "unsure": ""}]}
+{"kind": "songs", "contents": [{"number": "", "title": ""}], "songs": [{"number": "", "title": "", "author": "", "note": "", "staves": [""], "text": "", "continues_previous": false, "continues_next": false, "unsure": ""}]}
 
 kind: "contents", když je strana obsah zpěvníku (seznam čísel a názvů písní). "songs", když na straně jsou písničky. "other" pro vše ostatní, co není písnička ani obsah: přebal a obálka (obrázek, název zpěvníku, vydavatel, rok), titulní strana, zadní strana, předmluva, rejstřík, poznámky, reklama, prázdná strana. Z přebalu ani z titulní strany nikdy nedělej písničku, vrať kind "other" a prázdné songs.
 contents: jen u kind "contents": každá položka seznamu, number je číslo písně (jen číslice), title je název bez čísla. Jinak prázdné pole.
@@ -16,7 +16,8 @@ number: číslo písně u jejího názvu, jen číslice ("47"). Když číslo u 
 title: název písně tak, jak je na straně napsaný, ale BEZ čísla písně. Číslo nikdy nepiš do názvu. Když na straně žádný název není (stojí tam jen číslo), napiš ""; název z prvních slov textu doplní aplikace sama. Když je název vytištěný přímo jako první slova prvního řádku textu u not (často velkými písmeny, např. "ROK ZA ROKEM, roky, léta jdou"), nech title prázdné a ta slova ponech v textu.
 author: autor nebo interpret, jen pokud je uvedený, jinak "". Nic nehledej na internetu.
 note: kapodastr, ladění, tempo nebo jiná poznámka (např. "Capo 2", "Bez druhé sloky"), jinak "".
-text: samotná písnička, řádky odděluj znakem nového řádku. Číslo písně a název do textu nepiš.
+staves: pracovní výpis PŘED textem, jeden řetězec na každou osnovu písně shora dolů: nejdřív všechny akordové značky nad touto osnovou zleva doprava, pak znak | a první dvě slova textu pod ní, např. "D G D G | Bojujte, bojujte". Osnova bez akordů: "| první slova". Podle tohoto výpisu pak napiš text. Bez not: prázdné pole.
+text: samotná písnička, řádky odděluj znakem nového řádku. Číslo písně a název do textu nepiš. Akordy v textu musí přesně odpovídat výpisu staves.
 continues_previous: true, když část na začátku strany je pokračováním písně z předchozí strany (nahoře není číslo ani název a text navazuje).
 continues_next: true, když píseň na konci strany zjevně pokračuje na další straně.
 unsure: krátce česky, v čem si nejsi jistý (nečitelné místo, nejasná hranice mezi písněmi, nejasné číslo nebo název). Když jsi si jistý, "".
@@ -36,10 +37,10 @@ export const BOOK_SCHEMA = {
       items: {
         type: 'object',
         properties: {
-          number: { type: 'string' }, title: { type: 'string' }, author: { type: 'string' }, note: { type: 'string' }, text: { type: 'string' },
+          number: { type: 'string' }, title: { type: 'string' }, author: { type: 'string' }, note: { type: 'string' }, staves: { type: 'array', items: { type: 'string' } }, text: { type: 'string' },
           continues_previous: { type: 'boolean' }, continues_next: { type: 'boolean' }, unsure: { type: 'string' },
         },
-        required: ['number', 'title', 'author', 'note', 'text', 'continues_previous', 'continues_next', 'unsure'],
+        required: ['number', 'title', 'author', 'note', 'staves', 'text', 'continues_previous', 'continues_next', 'unsure'],
         additionalProperties: false,
       },
     },
@@ -129,7 +130,7 @@ export function parseBookPage(raw) {
     text: cleanAiText(str(x?.text)),
     continuesPrev: x?.continues_previous === true,
     continuesNext: x?.continues_next === true,
-    unsure: str(x?.unsure),
+    unsure: [str(x?.unsure), chordRowsCheck(x?.staves, cleanAiText(str(x?.text)))].filter(Boolean).join(' '),
   })).filter((x) => x.text.trim());
   return { kind, contents, songs };
 }

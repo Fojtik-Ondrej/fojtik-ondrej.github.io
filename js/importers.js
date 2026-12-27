@@ -109,8 +109,8 @@ export { AI_PROMPT } from './aiparse.js';
 
 const SONG_SCHEMA = {
   type: 'object',
-  properties: { title: { type: 'string' }, author: { type: 'string' }, note: { type: 'string' }, text: { type: 'string' } },
-  required: ['title', 'author', 'note', 'text'],
+  properties: { title: { type: 'string' }, author: { type: 'string' }, note: { type: 'string' }, staves: { type: 'array', items: { type: 'string' } }, text: { type: 'string' } },
+  required: ['title', 'author', 'note', 'staves', 'text'],
   additionalProperties: false,
 };
 

@@ -101,30 +101,84 @@ function lineModel(line) {
   return { plain, core, chords, starts: syllableStarts(core) };
 }
 
-/** Vloží akordy referenčního řádku do cílového řádku (bez akordů) na odpovídající slabiky. */
-function transferLine(ref, targetLine) {
-  const t = lineModel(targetLine);
-  const nr = ref.starts.length;
-  const nt = t.starts.length;
-  const ins = [];
-  for (const c of ref.chords) {
-    let off;
-    if (c.off >= ref.core.length) {
-      off = t.core.length; // akord až na konci řádku
-    } else if (!nr || !nt) {
-      off = nt ? t.starts[0] : 0;
-    } else {
-      let k = 0;
-      while (k + 1 < nr && ref.starts[k + 1] <= c.off) k++;
-      const kt = Math.min(nt - 1, Math.round((k * nt) / nr));
-      off = t.starts[kt];
+const wordStart = (plain, off) => off <= 0 || !/\p{L}/u.test(plain[off - 1]);
+
+/** Nejbližší hodnota ze seřazeného seznamu (při shodě ta dřívější). */
+function nearest(list, x) {
+  let best = list[0];
+  for (const v of list) if (Math.abs(v - x) < Math.abs(best - x)) best = v;
+  return best;
+}
+
+/** Akordy vzorové sloky: číslo řádku, index slabiky (v řádku i v celé sloce), zda stojí na začátku slova, zda je až za koncem řádku. */
+function verseChords(models) {
+  const out = [];
+  let cum = 0;
+  models.forEach((m, line) => {
+    m.cum = cum;
+    for (const c of m.chords) {
+      const end = c.off >= m.core.length || !m.starts.length;
+      let k = m.starts.length;
+      if (!end) { k = 0; while (k + 1 < m.starts.length && m.starts[k + 1] <= c.off) k++; }
+      out.push({ line, k, g: cum + k, end, word: !end && wordStart(m.core, c.off), tag: c.tag });
     }
-    ins.push({ off, tag: c.tag });
-  }
-  let out = '';
-  let pos = 0;
-  for (const it of ins) { out += t.plain.slice(pos, it.off) + `[${it.tag}]`; pos = it.off; }
-  return out + t.plain.slice(pos);
+    cum += m.starts.length;
+  });
+  return out;
+}
+
+/** Index slabiky v řádku se stejným počtem slabik jinde: začátek řádku se drží začátku, konec se drží konce. */
+const mapInLine = (k, nr, nt) => (nr === nt ? k : k < nr / 2 ? Math.min(k, nt - 1) : Math.max(0, nt - (nr - k)));
+
+/**
+ * Přenese akordy vzorové sloky na cílovou sloku.
+ * Stejný počet řádků: po řádcích (začátek řádku ke začátku, konec ke konci). Jiný počet řádků: celá sloka se srovná
+ * poměrem slabik. Akord, který ve vzoru stál na začátku slova (přízvučná slabika), se přisadí na nejbližší začátek slova.
+ * Vrací nové řádky cílové sloky.
+ */
+function transferVerse(refModels, refChords, targetLines) {
+  const tm = targetLines.map((l) => lineModel(stripChords(l)));
+  // po řádcích jen když řádky opravdu odpovídají (stejný počet a podobný počet slabik); jinak se srovná celá sloka
+  const byLine = refModels.length === tm.length && tm.every((m, i) => Math.abs(m.starts.length - refModels[i].starts.length) <= 3);
+  const inserts = tm.map(() => []);
+  const R = refModels.reduce((n, m) => n + m.starts.length, 0);
+  const T = tm.reduce((n, m) => n + m.starts.length, 0);
+  // celá sloka: pro každou cílovou slabiku řádek a posun
+  const flat = [];
+  tm.forEach((m, line) => m.starts.forEach((off) => flat.push({ line, off, word: wordStart(m.core, off) })));
+  const flatWords = flat.map((f, i) => (f.word ? i : -1)).filter((i) => i >= 0);
+  refChords.forEach((c, order) => {
+    if (byLine) {
+      const m = tm[c.line];
+      const nr = refModels[c.line].starts.length;
+      const nt = m.starts.length;
+      if (c.end || !nt || !nr) { inserts[c.line].push({ off: m.core.length, tag: c.tag, order }); return; }
+      let kt = mapInLine(c.k, nr, nt);
+      if (c.word) {
+        const ws = m.starts.map((o, i) => (wordStart(m.core, o) ? i : -1)).filter((i) => i >= 0);
+        if (ws.length) kt = nearest(ws, kt);
+      }
+      inserts[c.line].push({ off: m.starts[kt], tag: c.tag, order });
+      return;
+    }
+    if (!T || !R) { inserts[0].push({ off: 0, tag: c.tag, order }); return; }
+    if (c.end) {
+      const e = Math.min(T - 1, Math.max(0, Math.round(((refModels[c.line].cum + refModels[c.line].starts.length) * T) / R) - 1));
+      const f = flat[e];
+      inserts[f.line].push({ off: tm[f.line].core.length, tag: c.tag, order });
+      return;
+    }
+    let g = Math.min(T - 1, Math.round((c.g * T) / R));
+    if (c.word && flatWords.length) g = nearest(flatWords, g);
+    const f = flat[g];
+    inserts[f.line].push({ off: f.off, tag: c.tag, order });
+  });
+  return tm.map((m, i) => {
+    let out = '';
+    let pos = 0;
+    for (const it of inserts[i].sort((x, y) => x.off - y.off || x.order - y.order)) { out += m.plain.slice(pos, it.off) + `[${it.tag}]`; pos = it.off; }
+    return out + m.plain.slice(pos);
+  });
 }
 
 /**
@@ -143,21 +197,19 @@ export function fillVerseChords(text, { force = false } = {}) {
   const targets = verses.filter((v) => v !== ref && v.ly.length && (force || !v.chords));
   if (!targets.length) return res;
   const rm = ref.ly.map((i) => lineModel(lines[i]));
-  if (!rm.some((m) => m.chords.length)) return res;
+  const rc = verseChords(rm);
+  if (!rc.length) return res;
   res.ref = ref.verse;
+  const R = rm.reduce((n, m) => n + m.starts.length, 0);
   const out = lines.slice();
   for (const tv of targets) {
-    const n = rm.length;
-    const m = tv.ly.length;
-    let bad = n !== m;
-    tv.ly.forEach((li, i) => {
-      const r = rm[m <= n ? Math.min(i, n - 1) : i % n];
-      const base = stripChords(lines[li]);
-      const nt = syllableStarts(base.replace(REF_TAIL, '')).length;
-      if (Math.abs(nt - r.starts.length) > 2) bad = true;
-      out[li] = transferLine(r, base);
-    });
-    // akordy na samostatných řádcích v cílové sloce (u force) už nedávají smysl, ty se nechají být
+    const tl = tv.ly.map((i) => lines[i]);
+    const done = transferVerse(rm, rc, tl);
+    tv.ly.forEach((li, i) => { out[li] = done[i]; });
+    const same = tl.length === rm.length;
+    const T = tl.reduce((n, l) => n + syllableStarts(stripChords(l).replace(REF_TAIL, '')).length, 0);
+    let bad = Math.abs(T - R) > 2;
+    if (same) tl.forEach((l, i) => { if (Math.abs(syllableStarts(stripChords(l).replace(REF_TAIL, '')).length - rm[i].starts.length) > 2) bad = true; });
     res.filled.push(tv.verse);
     if (bad) res.mismatch.push(tv.verse);
   }
