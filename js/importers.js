@@ -1,8 +1,9 @@
 // Import písní: TXT / ChordPro, Word (.docx), PDF, fotky (OCR offline nebo AI).
 import { layoutToText } from './layout.js';
 import { guessTitle, titleFromLyrics } from './songtext.js';
-import { BOOK_PROMPT, BOOK_SCHEMA, parseBookPage } from './songbook.js';
-import { AI_PROMPT, extractDirectives, parseAiResult, explainAiError, openaiText, geminiText, filterOpenAiModels, filterGeminiModels, retryWaitSeconds, isQuotaMessage, providerLabel } from './aiparse.js';
+import { bookPrompt, bookSchema, parseBookPage } from './songbook.js';
+import { deskewCanvas } from './deskew.js';
+import { aiPrompt, extractDirectives, parseAiResult, explainAiError, openaiText, geminiText, filterOpenAiModels, filterGeminiModels, retryWaitSeconds, isQuotaMessage, providerLabel } from './aiparse.js';
 import { aiConfig, aiChain } from './settings.js';
 import { removeRedInk } from './redink.js';
 
@@ -105,14 +106,13 @@ export async function terminateOcr() {
 
 // ---------- AI (ChatGPT / Gemini / Claude, vlastní API klíč) ----------
 
-export { AI_PROMPT } from './aiparse.js';
+export { AI_PROMPT, aiPrompt } from './aiparse.js';
 
-const SONG_SCHEMA = {
-  type: 'object',
-  properties: { title: { type: 'string' }, author: { type: 'string' }, note: { type: 'string' }, staves: { type: 'array', items: { type: 'string' } }, text: { type: 'string' } },
-  required: ['title', 'author', 'note', 'staves', 'text'],
-  additionalProperties: false,
-};
+function songSchema(style = 'coords') {
+  const staves = { type: 'array', items: { type: 'object', properties: { chords: { type: 'string' }, syl: { type: 'string' } }, required: ['chords', 'syl'], additionalProperties: false } };
+  const properties = { title: { type: 'string' }, author: { type: 'string' }, note: { type: 'string' }, ...(style === 'classic' ? {} : { staves }), text: { type: 'string' } };
+  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
+}
 
 export function checkNetwork(settings) {
   if (!settings.aiWifiOnly) return 'ok';
@@ -267,7 +267,7 @@ function coolDownMs(e) {
  * (nebo selže klíč, model, služba), přepne na další AI s vloženým klíčem a poznamená si to do `aiUsage`.
  * Při přepnutí vyvolá událost `ai-switch` ({ from, to, reason }).
  */
-async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 'song', signal, maxSide = 2400 } = {}) {
+async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 'song', signal, maxSide = 2400, deskew = false } = {}) {
   const chain = aiChain(settings);
   if (!chain.length) {
     const main = aiConfig(settings);
@@ -275,7 +275,7 @@ async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 's
   }
   const datas = [];
   for (const src of canvasOrBlobs) {
-    const b = await toJpeg(src, maxSide);
+    const b = await toJpeg(deskew && src instanceof HTMLCanvasElement ? deskewCanvas(src) : src, maxSide);
     datas.push({ type: b.type || 'image/jpeg', data: await blobToBase64(b) });
   }
   const now = Date.now();
@@ -351,7 +351,8 @@ async function withRetry(fn, { tries = 4, signal, rateRetry = true, provider = '
  * Pošle fotky jedné písničky AI a vrátí { title, author, note, text }.
  */
 export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
-  const raw = await aiCall(canvasOrBlobs, settings, { prompt: AI_PROMPT, schema: SONG_SCHEMA, signal });
+  const style = settings.chordStyle === 'classic' ? 'classic' : 'coords';
+  const raw = await aiCall(canvasOrBlobs, settings, { prompt: aiPrompt(style), schema: songSchema(style), signal, deskew: style === 'coords' });
   const r = parseAiResult(raw);
   if (!r.text.trim()) throw new Error('AI nevrátila žádný text. Zkus to znovu, případně s lépe nasvícenou fotkou.');
   if (!r.title) r.title = titleFromLyrics(r.text);
@@ -360,7 +361,8 @@ export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
 
 /** Přečte jednu stranu zpěvníku: { kind, contents, songs } nebo { failed, reason }. */
 export async function aiReadBookPage(canvas, settings, { signal } = {}) {
-  const raw = await aiCall([canvas], settings, { prompt: BOOK_PROMPT, schema: BOOK_SCHEMA, schemaName: 'songbook_page', signal, maxSide: 2600 });
+  const style = settings.chordStyle === 'classic' ? 'classic' : 'coords';
+  const raw = await aiCall([canvas], settings, { prompt: bookPrompt(style), schema: bookSchema(style), schemaName: 'songbook_page', signal, maxSide: 2600, deskew: style === 'coords' });
   return parseBookPage(raw);
 }
 

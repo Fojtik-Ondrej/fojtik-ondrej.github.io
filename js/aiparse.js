@@ -1,53 +1,67 @@
 // AI: prompt, rozbor odpovědi a srozumitelné chyby. Bez závislostí na prohlížeči (běží i v Node – testy).
 import { fillVerseChords } from './verses.js';
+import { applyGeometry } from './geometry.js';
 
 /** Pravidla pro zápis textu, společná pro jednu písničku i celý zpěvník. */
-export const TEXT_RULES = `FORMÁT TEXTU (velmi důležité)
-- Akordy piš přímo do řádku se slovy, v hranatých závorkách, těsně PŘED slabiku, nad kterou akord stojí na stránce: "[C6]Ty [Cmaj7]jsi, Bože věrný". Žádné zarovnávání mezerami a žádné samostatné řádky s akordy nad textem. Akord může být i uprostřed slova: "Bo[Am]že".
+export const TEXT_RULES = `AKORDY
+- Akord napiš do textu v hranatých závorkách těsně PŘED slabiku, nad kterou stojí: "[Hmi]Pán je můj [E]pastýř, nic mi nechybí".
+- Akord a slabika, ke které patří, leží na stejné svislé čáře (kolmo k linkám osnovy). Akordy nad osnovou patří textu POD touto osnovou, i když stojí hned pod řádkem předchozí osnovy.
+- Pod akordem nemusí být žádná slabika (pauza, mezihra, konec osnovy). Pak ho napiš na konec řádku téže osnovy: "nic mi nechybí, [A7]".
+- Žádný akord nevynechej a žádný nepřidávej. Stejné akordy za sebou se počítají zvlášť ("D G D G" jsou čtyři akordy).
+- Akordy přepiš přesně, jak jsou napsané (Bmi, D/F#, H, B, C6, F#°), nic netransponuj. Výjimka: malé písmeno je moll (a, e, fis, h, dmi), napiš Ami, Emi, F#mi, Hmi, Dmi. Velké písmeno je dur: Fis je F#, Cis je C#, Es je Eb, As je Ab.
+- Akord v kulatých závorkách, např. (g), je volitelný: závorky nepiš, napiš [Gmi].
+- Akordy bez slov (předehra, mezihra) napiš na samostatný řádek: "[Am] [G] [F]".
+- Číslo taktu, 1. a 2. závorka, D.S., Fine a tempo nejsou akordy.
 
-UMÍSTĚNÍ AKORDŮ (nejčastější chyba, buď velmi pečlivý)
-- Notovou stránku zpracuj osnovu po osnově, shora dolů. U každé osnovy nejdřív najdi VŠECHNY akordové značky nad ní (zleva doprava), pak řádek textu přímo pod touto osnovou. Každý akord přiřaď slabice podle svislé čáry: spusť z akordu kolmici dolů (rovnoběžně s okrajem stránky). Slabika, kterou kolmice protne, je ta, před kterou akord napíšeš.
-- Akordy nad osnovou patří textu POD touto osnovou. Značka úplně na začátku osnovy (těsně nad levým okrajem, tedy pod řádkem textu předchozí osnovy) patří k NÁSLEDUJÍCÍMU řádku textu, nikdy ne na konec předchozího.
-- Jedna osnova je jeden řádek textu. Řádky osnov nespojuj do jednoho a nezalamuj jeden řádek na dva.
-- Žádný akord nevynechej a žádný nepřidej. Počet akordů v řádku musí odpovídat počtu značek nad jeho osnovou, opakované značky se počítají zvlášť ("D G D G" jsou čtyři akordy).
-- Když pod akordem žádná slabika nestojí (pauza, mezihra, dlouhá nota bez textu, konec osnovy), napiš ho na konec řádku téže osnovy, ne na jiný řádek: "bojujte dál, [A7]".
-- Akord patří přesně na tu slabiku, nad kterou stojí, ne automaticky na začátek slova: "Hos[A6]po[H7]din", když jsou značky nad slabikami "po" a "din".
-- Značky nad osnovou, které nejsou akordy (číslo taktu, 1. a 2. závorka, D.S., Fine, tempo), mezi akordy nepiš.
-- Akordy přepiš přesně, jak jsou napsané (Bmi, D/F#, H, B, C6, F#°). Nic netransponuj a nepřepisuj do jiného zápisu. Jediná výjimka: v českých zpěvnících se moll často píše malým písmenem (a, e, fis, h, dmi, ami). Takový akord přepiš velkým písmenem s koncovkou mi: Ami, Emi, F#mi, Hmi, Dmi. Velké písmeno je dur: Fis je F#, Cis je C#, Es je Eb, As je Ab (nikdy F#mi).
-- Akord v kulatých závorkách, např. (g) nebo (D), je volitelný. Závorky nepiš, zapiš jen samotný akord, tedy (g) jako [Gmi] a (D) jako [D].
-- Akordy bez slov (předehra, mezihra, dohra) napiš na samostatný řádek jen jako akordy: "[Am] [G] [F]".
-- Slova přepiš česky, s diakritikou, nic nepřidávej a nevynechávej. Jednopísmenná slova k, s, v, z, o, u, a, i jsou samostatná slova a nikdy se nelepí na následující slovo: "se k nebi tyčí" (ne "knebi"), "v jednom tónu", "z pece", "s ním". Co je nečitelné, nahraď znakem ?.
-- Mezery: slabiky jednoho slova jsou v notách spojené pomlčkou ("ne - bi"), slova od sebe jsou oddělená mezerou bez pomlčky, i když je mezera v notách velká. Mezera patří jen MEZI slova, nikdy doprostřed slova. Text v notách bývá pod notami roztažený s velkými mezerami, ale to nejsou mezery mezi slovy. Slova poznáš podle významu: "sil-něj-ší" je "silnější", "j e" je "je", nikdy "siln ější" ani "j e".
-- Každý řádek patří jen té sloce, ve které stojí. Nikdy nepřenášej slova z jedné sloky do druhé, každá sloka má vlastní slova.
+SLOVA
+- Přepiš česky, s diakritikou, nic nepřidávej ani nevynechávej. Nečitelné nahraď znakem ?.
+- Slabiky jednoho slova jsou v notách oddělené pomlčkou a mezerou ("ob - raz", "k ne - bi"). Spoj je do celého slova bez pomlčky ("obraz"). Slova od sebe odděl mezerou. Jednopísmenná slova k, s, v, z, o, u, a, i jsou samostatná: "k nebi" (ne "knebi"), "v jednom".
+- Doprostřed slova nikdy nedávej mezeru ("siln ější" a "j e" je špatně).
+- Apostrof v tisku je háček: "pohleďte", "ať" (ne "pohled'te", "at'").
+- Čáry a podtržítka protažené slabiky vynech.
 
-SLOKY
-- Číslo na začátku řádku textu (1., 2., 3.) je číslo sloky. Pod jednou osnovou bývá víc řádků textu pod sebou (1., 2.): jsou to různé sloky zpívané na stejnou melodii.
-- Každou sloku vypiš celou a vcelku. Před ni dej samostatný řádek "1. sloka", "2. sloka" atd. Teprve po konci celé 1. sloky následuje 2. sloka. Řádky různých slok nikdy nestřídej.
-- Sloka často pokračuje na další osnově. Když mezi osnovami není značka opakování, text sloky pokračuje, i když je u dalšího řádku znovu číslo sloky. Například řádek "1." na druhé osnově je pokračování 1. sloky.
-- Akordy piš jen tam, kde opravdu stojí na stránce. Sloky vytištěné pod notami (1., 2., 3. pod sebou pod jednou osnovou): akord patří před slabiku, která ve sloce stojí pod stejnou notou nebo dobou jako v 1. sloce.
-- Sloky vytištěné mimo notový zápis (obyčejný text bez akordů, např. pod osnovami) přepiš jen jako slova, BEZ akordů. Žádné akordy do nich nedoplňuj, nehádej je a nekopíruj z jiné sloky: aplikace je doplní sama podle 1. sloky, spolehlivěji než ty.
-- Zpívané slovo "Ref." na konci řádku sloky (odkaz na refrén) ponech v textu.
-- Refrén (Ref.) napiš pod samostatný řádek "Refrén". Podobně Předehra, Mezihra, Bridge, Dohra. Části odděl prázdným řádkem.
-- Úsek označený jako opakovaný (|: :|, 1. a 2. závorka, D.C., "x2") napiš jen jednou, bez značek opakování.
+STRUKTURA
+- Číslo na začátku řádku textu (1., 2., 3.) je číslo sloky. Před každou sloku dej řádek "1. sloka", "2. sloka" atd. a vypiš ji celou vcelku. Sloka často pokračuje na další osnově, i když je u ní znovu číslo. Pod jednou osnovou bývá víc řádků textu pod sebou: jsou to sloky zpívané na stejnou melodii.
+- Sloky vytištěné pod notami dostanou akordy před slabiky, které stojí pod stejnou notou jako v 1. sloce.
+- Sloky vytištěné mimo noty (obyčejný text bez akordů) přepiš BEZ akordů. Aplikace je doplní sama.
+- Slovo "Ref." na konci řádku sloky ponech.
+- Refrén napiš pod samostatný řádek "Refrén" (stejně Předehra, Mezihra, Bridge, Dohra). Části odděl prázdným řádkem.
+- Úsek označený jako opakovaný (|: :|, 1. a 2. závorka, D.C., "x2") napiš jen jednou.
+- Jedna osnova je jeden řádek textu.
 
-CO VYNECHAT
+VYNECHAT
 - Noty, osnovy, taktové čáry, tabulatury, čísla taktů, obrázky, copyright a nakladatele.
-- Cokoli napsané rukou (akordy, poznámky, šipky, škrtance, podtržení). Výjimka: pokud je celá stránka psaná rukou, přepiš ji celou.
-- Pomlčky mezi slabikami. V notách bývají slova rozdělená ("Bo-že věr-ný", "Pa - ne"): spoj je do celých slov ("Bože věrný", "Pane"). Pomlčku napiš jen tehdy, když jsi si 100% jistý, že do slova patří, což se stává téměř nikdy. Čárky a čáry protažení slabiky (____) taky vynech.
-- Do pole text nikdy nepiš název, autora, poznámku ani žádné složené závorky.`;
+- Všechno napsané rukou (akordy, poznámky, šipky, škrtance), kromě stránky, která je celá psaná rukou.
+- Do pole text nikdy nepiš název, autora, poznámku ani složené závorky.`;
 
-export const AI_PROMPT = `Na fotce nebo skenu je písnička s akordy. Stránka může být otočená a může být notový zápis s akordovými značkami. Vytáhni z ní jen to, co potřebuje kytarista při zpěvu, a vrať to jako JSON.
+/** Souřadnice: AI u každé osnovy vrátí akordy a slabiky s vodorovnou polohou, aplikace je spáruje (geometry.js). */
+export const COORD_RULES = `SOUŘADNICE (pole staves, vyplň ho PŘED polem text)
+Pro každou osnovu shora dolů jeden objekt se dvěma řetězci:
+- "chords": akordy nad osnovou zleva doprava, každý jako akord@x.
+- "syl": slabiky textu pod osnovou zleva doprava, každá jako slabika@x. Slabika, za kterou slovo pokračuje, má na konci pomlčku ("pas-@300 týř,@350"). Samostatná slova (k, se, v) pomlčku nemají.
+x je vodorovná poloha STŘEDU akordu nebo slabiky v obrázku: 0 je levý okraj obrázku, 1000 pravý. Měř podél linek osnovy. Akord a slabika přímo pod ním mají skoro stejné x.
+Příklad jedné osnovy: {"chords": "Ami@120 E@420", "syl": "Pán@120 je@170 můj@220 pas-@300 týř,@350 nic@420 mi@470 ne-@520 chy-@570 bí@620"}
+Osnova bez textu má "syl" prázdné, osnova bez akordů má prázdné "chords". Pole text pak napiš podle staves.`;
+
+const STAVES_HELP = '"staves": [{"chords": "", "syl": ""}]';
+
+/** Pokyny pro jednu fotku písničky. style: 'coords' (výchozí) nebo 'classic' (bez souřadnic). */
+export function aiPrompt(style = 'coords') {
+  const coords = style !== 'classic';
+  return `Na fotce nebo skenu je písnička s akordy. Stránka může být otočená a může mít noty s akordovými značkami. Přepiš z ní jen to, co potřebuje kytarista při zpěvu, a vrať to jako JSON.
 
 Vrať přesně jeden JSON objekt a nic dalšího:
-{"title": "", "author": "", "note": "", "staves": [""], "text": ""}
+{"title": "", "author": "", "note": "", ${coords ? STAVES_HELP + ', ' : ''}"text": ""}
 
-title: Název písničky, nejvýraznější (největší) nápis nahoře. Jen název, bez závorek, bez autora. Když ho nepoznáš, "". Když je název vytištěný přímo jako první slova prvního řádku textu u not (často velkými písmeny), nech title prázdné a ta slova ponech v textu. Název z prvních slov doplní aplikace sama.
-author: Autor nebo interpret, jen pokud je na stránce uvedený. Nic nehledej na internetu a nic si nedomýšlej, jinak "".
-note: Kapodastr, ladění nebo tempo, pokud jsou na stránce (např. "Capo 2"). Jinak "". Kapodastr nikdy nezapočítávej do akordů.
-staves: Pracovní výpis PŘED textem, jeden řetězec na každou osnovu shora dolů: nejdřív všechny akordové značky nad touto osnovou zleva doprava, pak znak | a první dvě slova textu pod ní, např. "D G D G | Bojujte, bojujte". Osnova bez akordů: "| první slova". Podle tohoto výpisu pak napiš text. Když na stránce nejsou noty ani akordy nad textem, vrať prázdné pole.
-text: Samotná písnička, řádky odděluj znakem nového řádku. Akordy v textu musí přesně odpovídat výpisu staves.
+title: název písničky, největší nápis nahoře. Jen název, bez závorek a autora, jinak "". Když je název vytištěný jen jako první slova prvního řádku textu (často velkými písmeny), nech title prázdné a ta slova ponech v textu. Název z prvních slov doplní aplikace.
+author: autor nebo interpret, jen když je na stránce. Nic nehledej na internetu, jinak "".
+note: kapodastr, ladění nebo tempo, pokud jsou na stránce (např. "Capo 2"), jinak "". Kapodastr nikdy nezapočítávej do akordů.
+text: samotná písnička, řádky odděluj znakem nového řádku.
 
-${TEXT_RULES}`;
+${TEXT_RULES}${coords ? '\n\n' + COORD_RULES : ''}`;
+}
+
+export const AI_PROMPT = aiPrompt('coords');
 
 /** Najde v odpovědi JSON a vrátí { title, author, note, text } (vždy samé řetězce). */
 export function parseAiResult(raw) {
@@ -134,47 +148,23 @@ export function cleanAiText(text) {
 }
 
 /** Společný úklid: direktivy {title: …}, pomlčky ve slovech, mezery. Hodnoty z polí mají přednost před direktivami. */
+/** Zápis akordu stejně jako v textu písně (malé písmeno = moll, Fis = F#, závorky pryč). */
+export const normChordName = (c) => normalizeChordTags(`[${c}]`).slice(1, -1);
+
 function finish({ staves = null, title = '', author = '', note = '', text = '' }) {
   const d = extractDirectives(text);
-  const cleaned = cleanAiText(d.text);
-  const f = fillVerseChords(cleaned);
+  const g = applyGeometry(cleanAiText(d.text), staves, { normChord: normChordName });
+  const f = fillVerseChords(g.text);
   const out = {
     title: cleanTitle(title) || d.title,
     author: author || d.author,
     note: note || d.note,
     text: f.text,
   };
-  const warnings = [];
-  const cr = chordRowsCheck(staves, cleaned);
-  if (cr) warnings.push(cr);
+  const warnings = [...g.notes];
   if (f.mismatch.length) warnings.push(verseWarning(f));
   if (warnings.length) out.warnings = warnings;
   return out;
-}
-
-/**
- * Kontrola proti pracovnímu výpisu "staves": akordy, které AI našla nad osnovami, se porovnají s akordy v textu.
- * Vrací větu o tom, co chybí nebo přebývá, nebo "" (výpis chybí nebo vše sedí).
- */
-export function chordRowsCheck(staves, text) {
-  if (!Array.isArray(staves) || !staves.length) return '';
-  const norm = (tok) => normalizeChordTags(`[${tok}]`).slice(1, -1);
-  const want = [];
-  for (const row of staves) {
-    if (typeof row !== 'string') continue;
-    for (const tok of row.split('|')[0].split(/[\s,;]+/)) if (/^\(?[A-Ha-h]/.test(tok) && tok.length <= 12) want.push(norm(tok.replace(/^\(|\)$/g, '')));
-  }
-  if (!want.length) return '';
-  const have = [...String(text).matchAll(/\[([^\]\n]+)\]/g)].map((m) => norm(m[1].trim()));
-  const count = (a) => a.reduce((m, c) => m.set(c, (m.get(c) || 0) + 1), new Map());
-  const w = count(want);
-  const h = count(have);
-  const diff = (a, b) => [...a].flatMap(([c, n]) => Array(Math.max(0, n - (b.get(c) || 0))).fill(c));
-  const missing = diff(w, h);
-  const extra = diff(h, w);
-  if (!missing.length && !extra.length) return '';
-  const part = (l) => l.slice(0, 6).join(', ') + (l.length > 6 ? '…' : '');
-  return `Akordy v textu nesedí s akordy nad notami${missing.length ? ` (chybí: ${part(missing)})` : ''}${extra.length ? ` (navíc: ${part(extra)})` : ''}. Zkontroluj, jestli jsou na správných řádcích.`;
 }
 
 /** Upozornění, že akordy ve slokách jsou jen přenesené z 1. sloky a sloky se od ní liší. */

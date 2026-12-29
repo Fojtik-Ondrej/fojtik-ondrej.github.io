@@ -15,7 +15,7 @@ export const DEFAULTS = {
   simplifyTranspose: false,
   simplifyLevel: 1, // 1 = ponechat 7 a m7, 2 = jen základní akordy
   ocrMode: 'offline', // offline | ai
-  aiProvider: 'openai', // hlavní AI: openai (ChatGPT) | anthropic (Claude) | gemini (Google)
+  aiProvider: 'gemini', // hlavní AI: openai (ChatGPT) | anthropic (Claude) | gemini (Google)
   aiFallback: true, // při vyčerpaném limitu přepnout na další AI, která má vložený klíč
   openaiKey: '',
   openaiModel: 'gpt-6.2-sol',
@@ -25,6 +25,7 @@ export const DEFAULTS = {
   geminiModel: 'gemini-3.8-flash',
   aiWifiOnly: true,
   bookConcurrency: 3, // kolik stran zpěvníku se čte souběžně
+  chordStyle: 'coords', // čtení akordů z not: coords (AI vrací i polohu, aplikace ji spáruje) | classic (jen text)
   removeRed: true, // před čtením přebarvit červené ruční psaní na barvu papíru
   sort: 'title', // title | newest | opened | note
 };
@@ -39,6 +40,11 @@ export function loadSettings() {
   if (saved.apiKey && !saved.anthropicKey) saved.anthropicKey = saved.apiKey;
   if (saved.aiModel && !saved.anthropicModel) saved.anthropicModel = saved.aiModel;
   if (saved.apiKey && !saved.aiProvider) saved.aiProvider = 'anthropic'; // kdo už měl klíč ke Claude, nepřijde o něj
+  // verze 1.8: Gemini jako hlavní AI (jednorázově, jen když má uživatel klíč ke Gemini; jinak by nebylo čím číst)
+  if (!saved.migrated18) {
+    if (saved.geminiKey) saved.aiProvider = 'gemini';
+    saved.migrated18 = true;
+  }
   delete saved.apiKey;
   delete saved.aiModel;
   cache = { ...DEFAULTS, ...saved };
