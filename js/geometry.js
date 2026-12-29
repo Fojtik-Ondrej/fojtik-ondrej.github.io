@@ -29,10 +29,41 @@ export function parseStaves(staves) {
   return out;
 }
 
+
+const num = (v) => (typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(',', '.')));
+
+/**
+ * AI vrátí zvlášť akordy {c, x, y} a řádky textu {y, syl}. Tady se každý akord přiřadí k prvnímu řádku textu POD ním
+ * (akord nad osnovou i akord mezi řádkem textu a další osnovou patří textu pod osnovou, ke které je blíž shora).
+ * Výsledek jde rovnou do applyGeometry: [{ chords: "Hmi@130 C@590", syl: "Ten@130 ob-@170 …" }, …] shora dolů.
+ */
+export function groupByLines(chords, lines) {
+  const L = (Array.isArray(lines) ? lines : [])
+    .map((l) => ({ y: num(l?.y), syl: typeof l?.syl === 'string' ? l.syl : '' }))
+    .filter((l) => Number.isFinite(l.y) && parsePositions(l.syl).length)
+    .sort((a, b) => a.y - b.y);
+  if (!L.length) return [];
+  const gaps = L.slice(1).map((l, i) => l.y - L[i].y).filter((g) => g > 0).sort((a, b) => a - b);
+  const pitch = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 100;
+  const buckets = L.map(() => []);
+  for (const c of Array.isArray(chords) ? chords : []) {
+    const name = typeof c?.c === 'string' ? c.c.replace(/[\s@]+/g, '') : '';
+    const x = num(c?.x);
+    const y = num(c?.y);
+    if (!name || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+    let k = L.findIndex((l) => l.y > y + 2); // první řádek textu pod akordem
+    if (k < 0) k = L.length - 1;
+    else if (k > 0 && L[k].y - y > pitch * 2.5 && y - L[k - 1].y < L[k].y - y) k -= 1; // daleko od obou: ber blíž
+    buckets[k].push(`${name}@${x}`);
+  }
+  return L.map((l, i) => ({ chords: buckets[i].join(' '), syl: l.syl }));
+}
+
 const letters = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
 const TAGS = /\[[^\]\n]*\]/g;
 const CLOSERS = /[,.;:!?…"'“”‘’»)\]]/;
 const MAX_CELLS = 6e6;
+const CHORD_BIAS = 15; // akord stojí o kousek vlevo od středu své slabiky
 
 /**
  * Zarovná posloupnost písmen slabik (q) na úsek posloupnosti písmen textu (p): chybějící a přebývající písmena
@@ -77,9 +108,10 @@ export function alignLetters(q, p) {
 
 /**
  * Vloží do textu akordy podle souřadnic.
- * text: text písně s akordy v [..] od AI; staves: pole od AI; normChord: sjednocení zápisu akordu.
- * Vrací { text, applied, notes }. Když se slabiky na text nepodaří spolehlivě zarovnat nebo se akordy
- * podle souřadnic příliš liší od akordů v textu, text zůstane beze změny a notes řekne proč.
+ * text: text písně (bez akordů, nebo s akordy jen na řádcích složených z akordů); staves: řádky s akordy a slabikami
+ * (viz groupByLines); normChord: sjednocení zápisu akordu.
+ * Vrací { text, applied, notes }. Když se slabiky na text nepodaří spolehlivě zarovnat, text zůstane beze změny
+ * a notes řekne proč.
  */
 export function applyGeometry(text, staves, { normChord = (c) => c } = {}) {
   const src = String(text ?? '');
@@ -108,7 +140,7 @@ export function applyGeometry(text, staves, { normChord = (c) => c } = {}) {
   if (Q.length < 4) return res;
   const al = alignLetters(Q, P);
   if (!al) { res.notes.push('Souřadnice nešlo zpracovat (příliš dlouhý text).'); return res; }
-  if (al.matched < Q.length * 0.8) { res.notes.push('Slabiky podle souřadnic nesedí s textem, akordy nechány tak, jak je napsala AI.'); return res; }
+  if (al.matched < Q.length * 0.8) { res.notes.push('Slabiky podle souřadnic nesedí s textem, akordy se nedaly určit.'); return res; }
   for (const y of sylList) {
     let first = -1;
     let last = -1;
@@ -124,7 +156,6 @@ export function applyGeometry(text, staves, { normChord = (c) => c } = {}) {
   const placed = []; // { li, col, tag, x, order }
   const touched = new Set();
   let order = 0;
-  const geomNames = [];
   st.forEach((s, si) => {
     const mine = sylList.filter((y) => y.si === si && y.pos >= 0);
     if (!mine.length) return;
@@ -134,8 +165,7 @@ export function applyGeometry(text, staves, { normChord = (c) => c } = {}) {
     const last = mine[mine.length - 1];
     for (const c of s.chords) {
       const tag = normChord(c.t.replace(/^\(|\)$/g, ''));
-      geomNames.push(tag);
-      if (c.x > last.x + gap) { // za posledním slovem osnovy: nic pod ním není (pauza, mezihra)
+      if (c.x + CHORD_BIAS > last.x + gap) { // za posledním slovem osnovy: nic pod ním není (pauza, mezihra)
         const w = where[last.end];
         let col = w.c + 1;
         while (col < plain[w.li].length && CLOSERS.test(plain[w.li][col])) col++;
@@ -143,26 +173,12 @@ export function applyGeometry(text, staves, { normChord = (c) => c } = {}) {
         continue;
       }
       let best = mine[0];
-      for (const y of mine) if (Math.abs(y.x - c.x) < Math.abs(best.x - c.x)) best = y;
+      for (const y of mine) if (Math.abs(y.x - c.x - CHORD_BIAS) < Math.abs(best.x - c.x - CHORD_BIAS)) best = y;
       const w = where[best.pos];
       placed.push({ li: w.li, col: w.c, tag, x: c.x, order: order++ });
     }
   });
   if (!placed.length) return res;
-
-  // souhlasí názvy akordů s tím, co AI napsala přímo do textu?
-  const inlineNames = [];
-  for (const li of touched) for (const m of lines[li].matchAll(/\[([^\]\n]+)\]/g)) inlineNames.push(normChord(m[1].trim()));
-  const count = (a) => a.reduce((mp, c) => mp.set(c, (mp.get(c) || 0) + 1), new Map());
-  const diff = (a, b) => { const mb = count(b); return a.filter((c) => { const n = mb.get(c) || 0; if (n) { mb.set(c, n - 1); return false; } return true; }); };
-  const missing = diff(geomNames, inlineNames);
-  const extra = diff(inlineNames, geomNames);
-  const off = Math.max(missing.length, extra.length);
-  if (inlineNames.length && off > Math.max(1, Math.floor(geomNames.length / 8))) {
-    res.notes.push(`Akordy podle souřadnic se liší od akordů v textu (${missing.length ? 'podle souřadnic navíc: ' + missing.slice(0, 5).join(', ') : ''}${missing.length && extra.length ? '; ' : ''}${extra.length ? 'v textu navíc: ' + extra.slice(0, 5).join(', ') : ''}), proto se nepoužily.`);
-    return res;
-  }
-  if (off && inlineNames.length) res.notes.push(`Akordy podle souřadnic se trochu liší od textu (${[...missing.map((c) => '+' + c), ...extra.map((c) => '-' + c)].slice(0, 6).join(' ')}). Použity souřadnice, zkontroluj.`);
 
   // oprava mezer mezi slovy podle pomlček u slabik (k nebi, ne knebi)
   const spaceOps = []; // { li, col, add }

@@ -1,7 +1,7 @@
 // Import písní: TXT / ChordPro, Word (.docx), PDF, fotky (OCR offline nebo AI).
 import { layoutToText } from './layout.js';
 import { guessTitle, titleFromLyrics } from './songtext.js';
-import { bookPrompt, bookSchema, parseBookPage } from './songbook.js';
+import { bookPrompt, bookSchema, parseBookPage, CHORDS_SCHEMA, LINES_SCHEMA } from './songbook.js';
 import { deskewCanvas } from './deskew.js';
 import { aiPrompt, extractDirectives, parseAiResult, explainAiError, openaiText, geminiText, filterOpenAiModels, filterGeminiModels, retryWaitSeconds, isQuotaMessage, providerLabel } from './aiparse.js';
 import { aiConfig, aiChain } from './settings.js';
@@ -109,8 +109,7 @@ export async function terminateOcr() {
 export { AI_PROMPT, aiPrompt } from './aiparse.js';
 
 function songSchema(style = 'coords') {
-  const staves = { type: 'array', items: { type: 'object', properties: { chords: { type: 'string' }, syl: { type: 'string' } }, required: ['chords', 'syl'], additionalProperties: false } };
-  const properties = { title: { type: 'string' }, author: { type: 'string' }, note: { type: 'string' }, ...(style === 'classic' ? {} : { staves }), text: { type: 'string' } };
+  const properties = { title: { type: 'string' }, author: { type: 'string' }, note: { type: 'string' }, ...(style === 'classic' ? {} : { chords: CHORDS_SCHEMA, lines: LINES_SCHEMA }), text: { type: 'string' } };
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
 }
 
@@ -352,8 +351,15 @@ async function withRetry(fn, { tries = 4, signal, rateRetry = true, provider = '
  */
 export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
   const style = settings.chordStyle === 'classic' ? 'classic' : 'coords';
-  const raw = await aiCall(canvasOrBlobs, settings, { prompt: aiPrompt(style), schema: songSchema(style), signal, deskew: style === 'coords' });
-  const r = parseAiResult(raw);
+  const once = async (st) => parseAiResult(await aiCall(canvasOrBlobs, settings, { prompt: aiPrompt(st), schema: songSchema(st), signal, deskew: st === 'coords' }));
+  let r = await once(style);
+  if (r.geoFailed) {
+    // souřadnice se nepodařilo spárovat s textem: jednou zkusit čtení bez nich
+    try {
+      const r2 = await once('classic');
+      if (r2.text.trim()) { r2.warnings = [...(r2.warnings || []), 'Akordy podle polohy se nepodařilo spárovat s textem, proto je AI přečetla podruhé bez polohy. Zkontroluj je.']; r = r2; }
+    } catch (e) { if (signal?.aborted) throw e; }
+  }
   if (!r.text.trim()) throw new Error('AI nevrátila žádný text. Zkus to znovu, případně s lépe nasvícenou fotkou.');
   if (!r.title) r.title = titleFromLyrics(r.text);
   return r;
@@ -362,8 +368,18 @@ export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
 /** Přečte jednu stranu zpěvníku: { kind, contents, songs } nebo { failed, reason }. */
 export async function aiReadBookPage(canvas, settings, { signal } = {}) {
   const style = settings.chordStyle === 'classic' ? 'classic' : 'coords';
-  const raw = await aiCall([canvas], settings, { prompt: bookPrompt(style), schema: bookSchema(style), schemaName: 'songbook_page', signal, maxSide: 2600, deskew: style === 'coords' });
-  return parseBookPage(raw);
+  const once = async (st) => parseBookPage(await aiCall([canvas], settings, { prompt: bookPrompt(st), schema: bookSchema(st), schemaName: 'songbook_page', signal, maxSide: 2600, deskew: st === 'coords' }));
+  const r = await once(style);
+  if (style === 'coords' && r.songs?.some((x) => x.geoFailed)) {
+    try {
+      const r2 = await once('classic');
+      if (!r2.failed && r2.songs?.length) {
+        for (const x of r2.songs) x.unsure = [x.unsure, 'Akordy podle polohy se nepodařilo spárovat, přečteno bez polohy. Zkontroluj akordy.'].filter(Boolean).join(' ');
+        return r2;
+      }
+    } catch (e) { if (signal?.aborted) throw e; }
+  }
+  return r;
 }
 
 /** Načte z účtu OpenAI seznam modelů (zároveň ověří, že klíč funguje a prohlížeč smí volat API). */

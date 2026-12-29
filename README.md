@@ -106,15 +106,17 @@ Testy pro vývoj: `node --test tests/*.test.mjs` (ve vývojové kopii, nejsou so
 - Čtení běží, dokud je aplikace spuštěná, i když přepneš do jiné aplikace. Android ale může Chrome po delší době v pozadí uspat nebo vypnout. Rozečtená PDF a průběh se proto ukládají do telefonu: když se čtení přeruší, lišta při dalším otevření nabídne **Pokračovat** od místa, kde skončilo, bez nového výběru souboru.
 - Záruku „poběží celou noc se zhasnutým displejem“ webová aplikace dát nemůže. Nejjistější je nechat telefon na Wi-Fi, zapnutý a aplikaci otevřenou.
 
-## Co je nového ve verzi 1.8
+## Co je nového ve verzi 1.9
 
-- **Jednotná, kratší pokyny pro AI.** Pokyny, které se za poslední verze nabalily a občas si odporovaly, jsem přepsal do jednoho krátkého celku (akordy, slova, struktura, co vynechat). Ladil jsem je hlavně pro Gemini Lite. Gemini je teď i výchozí AI (u tebe se přepne jednou sama, pokud máš vložený klíč ke Gemini).
-- **Akordy podle polohy.** U každé osnovy AI kromě textu vrátí i vodorovnou polohu akordů a slabik (měřenou podél linek osnovy). Aplikace pak každý akord sama přiřadí nejbližší slabice na téže svislici a do textu ho vloží. AI tak jen čte, kde co stojí, a nemusí zároveň skládat text. Čísla zadávám jako x od 0 do 1000 podél osnovy.
-- **Narovnání fotky.** Před odesláním se mírně nakloněná fotka narovná podle linek osnovy, takže akord a slabika opravdu leží na téže kolmici k osnově, ne k okraji stránky. Zpěvník z PDF se narovnává stejně.
-- **Opravené mezery ve slovech.** Z pomlček mezi slabikami (v nových pokynech) se pozná, kde slovo pokračuje a kde je mezera („k nebi“, ne „knebi“).
-- **Bezpečné pojistky.** Když souřadnice nesedí na text (shoduje se méně než 80 % písmen) nebo se počet a druh akordů výrazně liší od akordů, které AI zapsala do textu, souřadnice se nepoužijí a písnička dostane značku ke kontrole.
-- **Nastavení „Styl čtení akordů“.** Nový (s polohou) je výchozí. Starý je stejné jednotné zadání bez souřadnic. Můžeš je na jedné písničce porovnat.
-- Odstraněna kontrola „akordy osnovy“ z verze 1.7, nahradila ji kontrola podle souřadnic.
+- **AI už akordy do textu nepíše.** Do verze 1.8 AI zároveň přepisovala text, vkládala akordy a ještě je opakovala v souřadnicích. Když se tyto údaje lišily, aplikace souřadnice zahodila a zůstaly špatné akordy z textu. Teď AI vrátí jen tři věci: čistý text, seznam akordů (název a poloha x, y) a seznam řádků textu pod notami (poloha y a slabiky s polohou x).
+- **Akord patří řádku POD ním.** Aplikace každý akord přiřadí k prvnímu řádku textu pod jeho svislou polohou. Akord nad osnovou i akord, který stojí hned pod řádkem předchozí osnovy, tak skončí u textu pod osnovou, ke které patří. Uvnitř řádku jde akord k nejbližší slabice (akord stojí o kousek vlevo od středu své slabiky). Akord za posledním slovem řádku jde na konec řádku.
+- **Záloha, když poloha nevyjde.** Když se slabiky s polohou nepodaří spárovat s textem, aplikace stejnou fotku nebo stranu pošle AI jednou znovu ve starém stylu (akordy rovnou v textu) a písnička dostane značku ke kontrole.
+- **Akordy v kulatých závorkách** jako (g) nebo (e) se zapíšou bez závorek (Gmi, Emi).
+- **Narovnání fotky** a nastavení **Styl čtení akordů** zůstávají. Starý styl je pořád k dispozici.
+
+## Co bylo ve verzi 1.8
+
+- Jednotné kratší pokyny pro AI a ladění pro Gemini Lite, Gemini jako výchozí AI, narovnání fotky podle linek osnovy a první verze polohy akordů. Přepínač **Styl čtení akordů** v Nastavení.
 
 ## Co je nového ve verzi 1.7
 

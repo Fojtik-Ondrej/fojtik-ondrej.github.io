@@ -1,7 +1,7 @@
 // Import celého zpěvníku: prompt pro jednu stranu, rozbor odpovědi a sloučení písní přes strany.
 // Bez závislostí na prohlížeči (běží i v Node – testy).
-import { TEXT_RULES, COORD_RULES, cleanAiText, verseWarning, normChordName } from './aiparse.js';
-import { applyGeometry } from './geometry.js';
+import { textRules, COORD_RULES, cleanAiText, verseWarning, normChordName } from './aiparse.js';
+import { applyGeometry, groupByLines } from './geometry.js';
 import { fillVerseChords } from './verses.js';
 import { titleFromLyrics } from './songtext.js';
 
@@ -11,7 +11,7 @@ export function bookPrompt(style = 'coords') {
   return `Toto je jedna strana ze zpěvníku s písničkami a akordy. Strana může být otočená. Může na ní být víc písniček, písnička může začínat nebo končit uprostřed strany nebo pokračovat na další straně. Strana může být také přebal, obsah, předmluva nebo prázdná.
 
 Vrať přesně jeden JSON objekt a nic dalšího:
-{"kind": "songs", "contents": [{"number": "", "title": ""}], "songs": [{"number": "", "title": "", "author": "", "note": "", ${coords ? '"staves": [{"chords": "", "syl": ""}], ' : ''}"text": "", "continues_previous": false, "continues_next": false, "unsure": ""}]}
+{"kind": "songs", "contents": [{"number": "", "title": ""}], "songs": [{"number": "", "title": "", "author": "", "note": "", ${coords ? '"chords": [{"c": "", "x": 0, "y": 0}], "lines": [{"y": 0, "syl": ""}], ' : ''}"text": "", "continues_previous": false, "continues_next": false, "unsure": ""}]}
 
 kind: "songs", když na straně jsou písničky. "contents", když je strana obsah zpěvníku (seznam čísel a názvů písní). "other" pro vše ostatní: přebal a obálka (obrázek, název zpěvníku, vydavatel, rok), titulní strana, zadní strana, předmluva, rejstřík, poznámky, reklama, prázdná strana. Z přebalu ani z titulní strany nikdy nedělej písničku: vrať kind "other" a prázdné songs.
 contents: jen u kind "contents". Každá položka seznamu: number je číslo písně (jen číslice), title je název bez čísla. Jinak prázdné pole.
@@ -20,22 +20,25 @@ number: číslo písně u jejího názvu, jen číslice ("47"). Když číslo u 
 title: název písně tak, jak je na straně napsaný, ale BEZ čísla písně. Když na straně žádný název není (stojí tam jen číslo), napiš "". Když je název vytištěný jen jako první slova prvního řádku textu (často velkými písmeny), nech title prázdné a ta slova ponech v textu. Název z prvních slov doplní aplikace.
 author: autor nebo interpret, jen když je uvedený, jinak "". Nic nehledej na internetu.
 note: kapodastr, ladění, tempo nebo jiná poznámka (např. "Capo 2", "Bez druhé sloky"), jinak "".
-${coords ? 'staves: popsáno v části SOUŘADNICE níže; vyplň ho před polem text.\n' : ''}text: samotná písnička, řádky odděluj znakem nového řádku. Číslo písně a název do textu nepiš.
+${coords ? 'chords a lines: popsáno v části POLOHA níže; souřadnice se měří na celé straně a patří vždy jen k této písni. Vyplň je před polem text.\n' : ''}text: samotná písnička, řádky odděluj znakem nového řádku. Číslo písně a název do textu nepiš.
 continues_previous: true, když začátek strany je pokračování písně z předchozí strany (nahoře není číslo ani název a text navazuje).
 continues_next: true, když píseň na konci strany zjevně pokračuje na další straně.
 unsure: krátce česky, v čem si nejsi jistý (nečitelné místo, nejasná hranice mezi písněmi, nejasné číslo nebo název), jinak "".
 
-${TEXT_RULES}${coords ? '\n\n' + COORD_RULES : ''}`;
+${textRules(style)}${coords ? '\n\n' + COORD_RULES : ''}`;
 }
 
 export const BOOK_PROMPT = bookPrompt('coords');
 
-/** Schéma odpovědi pro jednu stranu zpěvníku (styl 'classic' je bez pole staves). */
+export const CHORDS_SCHEMA = { type: 'array', items: { type: 'object', properties: { c: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' } }, required: ['c', 'x', 'y'], additionalProperties: false } };
+export const LINES_SCHEMA = { type: 'array', items: { type: 'object', properties: { y: { type: 'number' }, syl: { type: 'string' } }, required: ['y', 'syl'], additionalProperties: false } };
+
+/** Schéma odpovědi pro jednu stranu zpěvníku (styl 'classic' je bez polí chords a lines). */
 export function bookSchema(style = 'coords') {
   const coords = style !== 'classic';
   const song = {
     number: { type: 'string' }, title: { type: 'string' }, author: { type: 'string' }, note: { type: 'string' },
-    ...(coords ? { staves: { type: 'array', items: { type: 'object', properties: { chords: { type: 'string' }, syl: { type: 'string' } }, required: ['chords', 'syl'], additionalProperties: false } } } : {}),
+    ...(coords ? { chords: CHORDS_SCHEMA, lines: LINES_SCHEMA } : {}),
     text: { type: 'string' },
     continues_previous: { type: 'boolean' }, continues_next: { type: 'boolean' }, unsure: { type: 'string' },
   };
@@ -128,7 +131,7 @@ export function parseBookPage(raw) {
     .filter((c) => c.number && c.title);
   const songs = (Array.isArray(obj.songs) ? obj.songs : []).map((x) => {
     // akordy podle souřadnic (když je AI poslala), jinak zůstávají tak, jak je napsala AI do textu
-    const g = applyGeometry(cleanAiText(str(x?.text)), x?.staves, { normChord: normChordName });
+    const g = applyGeometry(cleanAiText(str(x?.text)), groupByLines(x?.chords, x?.lines), { normChord: normChordName });
     return {
       number: cleanNumber(x?.number),
       title: str(x?.title),
@@ -137,6 +140,7 @@ export function parseBookPage(raw) {
       text: g.text,
       continuesPrev: x?.continues_previous === true,
       continuesNext: x?.continues_next === true,
+      geoFailed: Array.isArray(x?.lines) && x.lines.length > 0 && !g.applied,
       unsure: [str(x?.unsure), ...g.notes].filter(Boolean).join(' '),
     };
   }).filter((x) => x.text.trim());
