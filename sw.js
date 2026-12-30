@@ -8,7 +8,7 @@ const VENDOR = 'zpevnik-vendor-v1';
 const PRECACHE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/state.js', 'js/ui.js', 'js/db.js', 'js/settings.js', 'js/render.js', 'js/library.js',
-  'js/songview.js', 'js/editor.js', 'js/settingsview.js', 'js/importers.js', 'js/layout.js', 'js/songtext.js', 'js/aiparse.js', 'js/redink.js', 'js/songbook.js', 'js/songbookrun.js', 'js/jobs.js', 'js/verses.js', 'js/geometry.js', 'js/deskew.js',
+  'js/songview.js', 'js/editor.js', 'js/settingsview.js', 'js/importers.js', 'js/layout.js', 'js/songtext.js', 'js/aiparse.js', 'js/redink.js', 'js/songbook.js', 'js/songbookrun.js', 'js/jobs.js', 'js/verses.js', 'js/geometry.js', 'js/deskew.js', 'js/ocrlines.js',
   'js/music.js', 'js/shapes.js', 'js/plan.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'vendor/mammoth/mammoth.browser.min.js',

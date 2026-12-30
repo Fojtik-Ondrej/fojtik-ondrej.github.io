@@ -1,8 +1,9 @@
 // Import písní: TXT / ChordPro, Word (.docx), PDF, fotky (OCR offline nebo AI).
 import { layoutToText } from './layout.js';
 import { guessTitle, titleFromLyrics } from './songtext.js';
-import { bookPrompt, bookSchema, parseBookPage, CHORDS_SCHEMA, LINES_SCHEMA } from './songbook.js';
+import { bookPrompt, bookSchema, parseBookPage, CHORDS_SCHEMA } from './songbook.js';
 import { deskewCanvas } from './deskew.js';
+import { buildRows } from './ocrlines.js';
 import { aiPrompt, extractDirectives, parseAiResult, explainAiError, openaiText, geminiText, filterOpenAiModels, filterGeminiModels, retryWaitSeconds, isQuotaMessage, providerLabel } from './aiparse.js';
 import { aiConfig, aiChain } from './settings.js';
 import { removeRedInk } from './redink.js';
@@ -76,6 +77,43 @@ async function getWorker(onProgress) {
   return workerPromise;
 }
 
+// Druhá čtečka jen pro polohu slov (řídký režim 11 najde i slova mezi notami). Má vlastní nastavení, aby se
+// nepletla s běžným čtením textu.
+let sparsePromise = null;
+async function getSparseWorker() {
+  if (!sparsePromise) {
+    sparsePromise = (async () => {
+      await loadScript(abs('vendor/tesseract/tesseract.min.js'));
+      const worker = await window.Tesseract.createWorker(['ces'], 1, {
+        workerPath: abs('vendor/tesseract/worker.min.js'), corePath: abs('vendor/tesseract/core'), langPath: abs('vendor/tesseract/lang'),
+        gzip: true, cacheMethod: 'none', workerBlobURL: false,
+      });
+      await worker.setParameters({ preserve_interword_spaces: '1', user_defined_dpi: '300', tessedit_pageseg_mode: '11' });
+      return worker;
+    })().catch((e) => { sparsePromise = null; throw e; });
+  }
+  return sparsePromise;
+}
+
+/** Řádky textu s polohou slabik a řádky akordů z obrázku, souřadnice 0 až 1000 (viz ocrlines.js). */
+export async function ocrRows(canvas) {
+  const worker = await getSparseWorker();
+  const k = Math.min(1, 2200 / Math.max(canvas.width, canvas.height));
+  let src = canvas;
+  if (k < 1) {
+    src = document.createElement('canvas');
+    src.width = Math.round(canvas.width * k);
+    src.height = Math.round(canvas.height * k);
+    src.getContext('2d').drawImage(canvas, 0, 0, src.width, src.height);
+  }
+  const { data } = await worker.recognize(src, {}, { blocks: true });
+  const words = [];
+  for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const w of l.words || []) {
+    words.push({ t: w.text, c: w.confidence, x0: w.bbox.x0, x1: w.bbox.x1, y0: w.bbox.y0, y1: w.bbox.y1 });
+  }
+  return buildRows(words, src.width, src.height);
+}
+
 export async function ocrCanvas(canvas, { onProgress } = {}) {
   const worker = await getWorker(onProgress);
   const { data } = await worker.recognize(canvas, {}, { blocks: true });
@@ -109,7 +147,7 @@ export async function terminateOcr() {
 export { AI_PROMPT, aiPrompt } from './aiparse.js';
 
 function songSchema(style = 'coords') {
-  const properties = { title: { type: 'string' }, author: { type: 'string' }, note: { type: 'string' }, ...(style === 'classic' ? {} : { chords: CHORDS_SCHEMA, lines: LINES_SCHEMA }), text: { type: 'string' } };
+  const properties = { title: { type: 'string' }, author: { type: 'string' }, note: { type: 'string' }, ...(style === 'classic' ? {} : { chords: CHORDS_SCHEMA }), text: { type: 'string' } };
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
 }
 
@@ -266,7 +304,7 @@ function coolDownMs(e) {
  * (nebo selže klíč, model, služba), přepne na další AI s vloženým klíčem a poznamená si to do `aiUsage`.
  * Při přepnutí vyvolá událost `ai-switch` ({ from, to, reason }).
  */
-async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 'song', signal, maxSide = 2400, deskew = false } = {}) {
+async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 'song', signal, maxSide = 2400 } = {}) {
   const chain = aiChain(settings);
   if (!chain.length) {
     const main = aiConfig(settings);
@@ -274,7 +312,7 @@ async function aiCall(canvasOrBlobs, settings, { prompt, schema, schemaName = 's
   }
   const datas = [];
   for (const src of canvasOrBlobs) {
-    const b = await toJpeg(deskew && src instanceof HTMLCanvasElement ? deskewCanvas(src) : src, maxSide);
+    const b = await toJpeg(src, maxSide);
     datas.push({ type: b.type || 'image/jpeg', data: await blobToBase64(b) });
   }
   const now = Date.now();
@@ -350,11 +388,20 @@ async function withRetry(fn, { tries = 4, signal, rateRetry = true, provider = '
  * Pošle fotky jedné písničky AI a vrátí { title, author, note, text }.
  */
 export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
-  const style = settings.chordStyle === 'classic' ? 'classic' : 'coords';
-  const once = async (st) => parseAiResult(await aiCall(canvasOrBlobs, settings, { prompt: aiPrompt(st), schema: songSchema(st), signal, deskew: st === 'coords' }));
+  const single = canvasOrBlobs.length === 1 && canvasOrBlobs[0] instanceof HTMLCanvasElement ? canvasOrBlobs[0] : null;
+  const style = settings.chordStyle === 'classic' || !single ? 'classic' : 'coords';
+  const once = async (st) => {
+    if (st === 'classic') return parseAiResult(await aiCall(canvasOrBlobs, settings, { prompt: aiPrompt(st), schema: songSchema(st), signal }));
+    const work = deskewCanvas(single); // AI i OCR vidí totéž narovnané plátno, aby souhlasily souřadnice
+    const [raw, ocr] = await Promise.all([
+      aiCall([work], settings, { prompt: aiPrompt(st), schema: songSchema(st), signal }),
+      ocrRows(work).catch(() => null),
+    ]);
+    return parseAiResult(raw, ocr);
+  };
   let r = await once(style);
   if (r.geoFailed) {
-    // souřadnice se nepodařilo spárovat s textem: jednou zkusit čtení bez nich
+    // akordy s polohou se nepodařilo spárovat s textem: jednou zkusit čtení, kde AI akordy píše přímo do textu
     try {
       const r2 = await once('classic');
       if (r2.text.trim()) { r2.warnings = [...(r2.warnings || []), 'Akordy podle polohy se nepodařilo spárovat s textem, proto je AI přečetla podruhé bez polohy. Zkontroluj je.']; r = r2; }
@@ -368,7 +415,16 @@ export async function aiRead(canvasOrBlobs, settings, { signal } = {}) {
 /** Přečte jednu stranu zpěvníku: { kind, contents, songs } nebo { failed, reason }. */
 export async function aiReadBookPage(canvas, settings, { signal } = {}) {
   const style = settings.chordStyle === 'classic' ? 'classic' : 'coords';
-  const once = async (st) => parseBookPage(await aiCall([canvas], settings, { prompt: bookPrompt(st), schema: bookSchema(st), schemaName: 'songbook_page', signal, maxSide: 2600, deskew: st === 'coords' }));
+  const once = async (st) => {
+    const opts = { schemaName: 'songbook_page', signal, maxSide: 2600 };
+    if (st === 'classic') return parseBookPage(await aiCall([canvas], settings, { ...opts, prompt: bookPrompt(st), schema: bookSchema(st) }));
+    const work = deskewCanvas(canvas);
+    const [raw, ocr] = await Promise.all([
+      aiCall([work], settings, { ...opts, prompt: bookPrompt(st), schema: bookSchema(st) }),
+      ocrRows(work).catch(() => null),
+    ]);
+    return parseBookPage(raw, ocr);
+  };
   const r = await once(style);
   if (style === 'coords' && r.songs?.some((x) => x.geoFailed)) {
     try {

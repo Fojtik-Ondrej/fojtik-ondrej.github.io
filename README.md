@@ -108,9 +108,10 @@ Testy pro vývoj: `node --test tests/*.test.mjs` (ve vývojové kopii, nejsou so
 
 ## Co je nového ve verzi 1.9
 
-- **AI už akordy do textu nepíše.** Do verze 1.8 AI zároveň přepisovala text, vkládala akordy a ještě je opakovala v souřadnicích. Když se tyto údaje lišily, aplikace souřadnice zahodila a zůstaly špatné akordy z textu. Teď AI vrátí jen tři věci: čistý text, seznam akordů (název a poloha x, y) a seznam řádků textu pod notami (poloha y a slabiky s polohou x).
-- **Akord patří řádku POD ním.** Aplikace každý akord přiřadí k prvnímu řádku textu pod jeho svislou polohou. Akord nad osnovou i akord, který stojí hned pod řádkem předchozí osnovy, tak skončí u textu pod osnovou, ke které patří. Uvnitř řádku jde akord k nejbližší slabice (akord stojí o kousek vlevo od středu své slabiky). Akord za posledním slovem řádku jde na konec řádku.
-- **Záloha, když poloha nevyjde.** Když se slabiky s polohou nepodaří spárovat s textem, aplikace stejnou fotku nebo stranu pošle AI jednou znovu ve starém stylu (akordy rovnou v textu) a písnička dostane značku ke kontrole.
+- **Polohu slabik už nehádá AI, měří ji čtečka (OCR).** AI akordy čte dobře, ale polohy slabik si odhadovala a po prvním slově se rozjížděla. Teď AI vrátí jen čistý text a akordy (název a poloha x, y). Slova a jejich přesné polohy změří offline čtečka přímo z obrázku (běží současně s AI, jen když je zapnutý nový styl čtení akordů).
+- **Akord patří řádku POD ním.** Akord nad osnovou i akord mezi řádkem textu a další osnovou patří textu pod osnovou, ke které je blíž shora. Svislou polohu akordů v jednom řádku aplikace sjednotí a upřesní podle akordů, které přečetla čtečka.
+- **Levý okraj akordu.** Široké akordy (Cmaj7, D/G, Ami7) lidé zarovnávají levým okrajem se začátkem slabiky. Aplikace s tím počítá, proto se nepřilepí o slabiku dál. Akord mezi slovy se přiřadí slabice za ním (stojí před slovem), akord za koncem textu skončí na konci řádku.
+- **Záloha, když poloha nevyjde.** Když se text nepodaří spárovat s řádky z obrázku (nebo čtečka neběží), aplikace stejnou fotku nebo stranu pošle AI ještě jednou ve starém stylu (akordy rovnou v textu) a písnička dostane značku ke kontrole.
 - **Akordy v kulatých závorkách** jako (g) nebo (e) se zapíšou bez závorek (Gmi, Emi).
 - **Narovnání fotky** a nastavení **Styl čtení akordů** zůstávají. Starý styl je pořád k dispozici.
 

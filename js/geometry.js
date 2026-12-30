@@ -1,22 +1,37 @@
-// Akordy podle souřadnic: AI u každé osnovy vrátí akordy a slabiky s vodorovnou polohou (x, 0 až 1000).
-// Tady se slabiky zarovnají na text písně a každý akord se vloží před slabiku, která je mu nejblíž.
+// Akordy podle souřadnic: řádky textu pod notami s polohou slabik (z OCR, viz ocrlines.js) a akordy s vodorovnou
+// polohou x (0 až 1000). Tady se slabiky zarovnají na text písně a každý akord se vloží před slabiku, pod kterou stojí.
 // Bez závislostí na prohlížeči (běží i v Node – testy).
 
-/** "Hmi@170 C@590" → [{ t: 'Hmi', x: 170 }, ...] (seřazeno zleva doprava). Špatné položky se zahodí. */
+/**
+ * "Hmi@170 C@590" nebo "ob-@600-640" (střed, nebo od-do) nebo pole {t, x, x0, x1} → [{ t, x, x0, x1 }] zleva doprava.
+ * Špatné položky se zahodí.
+ */
 export function parsePositions(v) {
-  const items = Array.isArray(v) ? v.flatMap((x) => (typeof x === 'string' ? x.split(/\s+/) : [])) : String(v ?? '').split(/\s+/);
   const out = [];
-  for (const tok of items) {
-    const i = tok.lastIndexOf('@');
-    if (i <= 0) continue;
-    const x = parseFloat(tok.slice(i + 1).replace(',', '.'));
-    if (!Number.isFinite(x) || x < -50 || x > 1100) continue;
-    out.push({ t: tok.slice(0, i), x });
+  const add = (t, x0, x1) => {
+    if (!t || !Number.isFinite(x0) || !Number.isFinite(x1) || x0 < -50 || x1 > 1100 || x1 < x0) return;
+    out.push({ t, x: (x0 + x1) / 2, x0, x1 });
+  };
+  const items = Array.isArray(v) ? v : String(v ?? '').split(/\s+/);
+  for (const it of items) {
+    if (it && typeof it === 'object') {
+      const x = parseFloat(it.x);
+      const x0 = Number.isFinite(parseFloat(it.x0)) ? parseFloat(it.x0) : x;
+      const x1 = Number.isFinite(parseFloat(it.x1)) ? parseFloat(it.x1) : x;
+      add(String(it.t ?? ''), x0, x1);
+    } else if (typeof it === 'string') {
+      const i = it.lastIndexOf('@');
+      if (i <= 0) continue;
+      const m = it.slice(i + 1).replace(/,/g, '.').match(/^(-?[\d.]+)(?:-(-?[\d.]+))?$/);
+      if (!m) continue;
+      const x0 = parseFloat(m[1]);
+      add(it.slice(0, i), x0, m[2] !== undefined ? parseFloat(m[2]) : x0);
+    }
   }
   return out.sort((a, b) => a.x - b.x);
 }
 
-/** Pole staves od AI → [{ chords: [{ t, x }], syl: [{ t, x }] }]; vše, co nedává smysl, se vynechá. */
+/** Pole řádků { chords, syl } (texty "název@x", nebo hotová pole) → [{ chords: [{ t, x }], syl: [{ t, x, x0, x1 }] }]; vše, co nedává smysl, se vynechá. */
 export function parseStaves(staves) {
   if (!Array.isArray(staves)) return [];
   const out = [];
@@ -30,40 +45,11 @@ export function parseStaves(staves) {
 }
 
 
-const num = (v) => (typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(',', '.')));
-
-/**
- * AI vrátí zvlášť akordy {c, x, y} a řádky textu {y, syl}. Tady se každý akord přiřadí k prvnímu řádku textu POD ním
- * (akord nad osnovou i akord mezi řádkem textu a další osnovou patří textu pod osnovou, ke které je blíž shora).
- * Výsledek jde rovnou do applyGeometry: [{ chords: "Hmi@130 C@590", syl: "Ten@130 ob-@170 …" }, …] shora dolů.
- */
-export function groupByLines(chords, lines) {
-  const L = (Array.isArray(lines) ? lines : [])
-    .map((l) => ({ y: num(l?.y), syl: typeof l?.syl === 'string' ? l.syl : '' }))
-    .filter((l) => Number.isFinite(l.y) && parsePositions(l.syl).length)
-    .sort((a, b) => a.y - b.y);
-  if (!L.length) return [];
-  const gaps = L.slice(1).map((l, i) => l.y - L[i].y).filter((g) => g > 0).sort((a, b) => a - b);
-  const pitch = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 100;
-  const buckets = L.map(() => []);
-  for (const c of Array.isArray(chords) ? chords : []) {
-    const name = typeof c?.c === 'string' ? c.c.replace(/[\s@]+/g, '') : '';
-    const x = num(c?.x);
-    const y = num(c?.y);
-    if (!name || !Number.isFinite(x) || !Number.isFinite(y)) continue;
-    let k = L.findIndex((l) => l.y > y + 2); // první řádek textu pod akordem
-    if (k < 0) k = L.length - 1;
-    else if (k > 0 && L[k].y - y > pitch * 2.5 && y - L[k - 1].y < L[k].y - y) k -= 1; // daleko od obou: ber blíž
-    buckets[k].push(`${name}@${x}`);
-  }
-  return L.map((l, i) => ({ chords: buckets[i].join(' '), syl: l.syl }));
-}
-
 const letters = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
 const TAGS = /\[[^\]\n]*\]/g;
 const CLOSERS = /[,.;:!?…"'“”‘’»)\]]/;
 const MAX_CELLS = 6e6;
-const CHORD_BIAS = 15; // akord stojí o kousek vlevo od středu své slabiky
+const END_TOL = 25; // akord víc než tolik vpravo od posledního slova řádku patří na konec řádku
 
 /**
  * Zarovná posloupnost písmen slabik (q) na úsek posloupnosti písmen textu (p): chybějící a přebývající písmena
@@ -109,7 +95,7 @@ export function alignLetters(q, p) {
 /**
  * Vloží do textu akordy podle souřadnic.
  * text: text písně (bez akordů, nebo s akordy jen na řádcích složených z akordů); staves: řádky s akordy a slabikami
- * (viz groupByLines); normChord: sjednocení zápisu akordu.
+ * (viz stavesFromOcr v ocrlines.js); normChord: sjednocení zápisu akordu.
  * Vrací { text, applied, notes }. Když se slabiky na text nepodaří spolehlivě zarovnat, text zůstane beze změny
  * a notes řekne proč.
  */
@@ -133,7 +119,7 @@ export function applyGeometry(text, staves, { normChord = (c) => c } = {}) {
   st.forEach((s, si) => s.syl.forEach((y, yi) => {
     const lt = letters(y.t);
     if (!lt) return;
-    const rec = { si, yi, x: y.x, from: Q.length, to: Q.length + lt.length, cont: /[-‐‑–]\s*$/.test(y.t), pos: -1, end: -1, exact: false };
+    const rec = { si, yi, x: y.x, x0: y.x0 ?? y.x, x1: y.x1 ?? y.x, from: Q.length, to: Q.length + lt.length, cont: /[-‐‑–]\s*$/.test(y.t), pos: -1, end: -1, exact: false };
     for (const ch of lt) { Q.push(ch); owner.push(rec); }
     sylList.push(rec);
   }));
@@ -160,20 +146,23 @@ export function applyGeometry(text, staves, { normChord = (c) => c } = {}) {
     const mine = sylList.filter((y) => y.si === si && y.pos >= 0);
     if (!mine.length) return;
     mine.forEach((y) => touched.add(where[y.pos].li));
-    const gaps = mine.slice(1).map((y, k) => y.x - mine[k].x).sort((a, b) => a - b);
-    const gap = gaps.length ? Math.max(25, gaps[Math.floor(gaps.length / 2)]) : 60;
     const last = mine[mine.length - 1];
     for (const c of s.chords) {
       const tag = normChord(c.t.replace(/^\(|\)$/g, ''));
-      if (c.x + CHORD_BIAS > last.x + gap) { // za posledním slovem osnovy: nic pod ním není (pauza, mezihra)
+      if (c.x > last.x1 + END_TOL) { // za posledním slovem řádku: nic pod ním není (pauza, mezihra)
         const w = where[last.end];
         let col = w.c + 1;
         while (col < plain[w.li].length && CLOSERS.test(plain[w.li][col])) col++;
         placed.push({ li: w.li, col, tag, x: c.x, order: order++ });
         continue;
       }
-      let best = mine[0];
-      for (const y of mine) if (Math.abs(y.x - c.x - CHORD_BIAS) < Math.abs(best.x - c.x - CHORD_BIAS)) best = y;
+      // slabika, pod kterou akord stojí; mezi slovy ta nejbližší (při shodě ta vpravo: akord stojí před slovem)
+      let best = null;
+      let bestD = Infinity;
+      for (const y of mine) {
+        const d = c.x < y.x0 ? y.x0 - c.x : c.x > y.x1 ? c.x - y.x1 : 0;
+        if (d < bestD - 0.01 || (Math.abs(d - bestD) <= 0.01 && c.x < y.x0)) { best = y; bestD = d; }
+      }
       const w = where[best.pos];
       placed.push({ li: w.li, col: w.c, tag, x: c.x, order: order++ });
     }
